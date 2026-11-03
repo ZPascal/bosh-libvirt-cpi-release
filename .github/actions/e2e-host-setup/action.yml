@@ -1,10 +1,18 @@
 name: E2E Host Setup
 description: Common setup steps shared by e2e-qemu and e2e-lxc jobs
 
+inputs:
+  patch_golang:
+    description: "Patch the golang-1-linux package to install the runner's Go version (needs Go on the runner)"
+    required: false
+    default: "true"
+
 runs:
   using: composite
   steps:
+  # Deletes preinstalled toolchains: only safe on throw-away GitHub-hosted runners.
   - name: Free disk space
+    if: runner.environment == 'github-hosted'
     shell: bash
     run: |
       sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
@@ -17,13 +25,17 @@ runs:
   - name: Add swap to prevent OOM during package compilation
     shell: bash
     run: |
-      sudo fallocate -l 8G /swapfile2 || sudo dd if=/dev/zero of=/swapfile2 bs=1M count=8192
-      sudo chmod 600 /swapfile2
-      sudo mkswap /swapfile2
-      sudo swapon /swapfile2
+      # Idempotent so a persistent runner can run this more than once.
+      if ! swapon --show=NAME --noheadings | grep -qx /swapfile2; then
+        sudo fallocate -l 8G /swapfile2 || sudo dd if=/dev/zero of=/swapfile2 bs=1M count=8192
+        sudo chmod 600 /swapfile2
+        sudo mkswap /swapfile2
+        sudo swapon /swapfile2
+      fi
       free -h
 
   - name: Patch golang-1-linux packaging with actual GOROOT
+    if: inputs.patch_golang == 'true'
     shell: bash
     run: |
       GO_VERSION=$(go env GOVERSION | sed 's/go//')
