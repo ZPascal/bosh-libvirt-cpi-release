@@ -216,6 +216,26 @@ var _ = Describe("vm.Factory", func() {
 		})
 	})
 
+	Describe("Create (LXC dir branch)", func() {
+		BeforeEach(func() {
+			builder.DiskImageFormatResult = "dir"
+			stemcell.ImagePathResult = filepath.Join(tmpDir, "stemcells", "sc-1")
+		})
+
+		It("gives the agent no ephemeral disk, not the host image path", func() {
+			// An LXC guest has no ephemeral block device, and the image path on
+			// the host doesn't exist inside it. An agent with virtio resolution
+			// looks that path up at bootstrap: v2.824.0 waits 30s, newer agents
+			// wait 60s and then abort bootstrap. An empty hint means "no
+			// ephemeral disk", so /var/vcap/data stays on the rootfs.
+			_, err := factory.Create(apiv1.NewAgentID("agent-1"), stemcell, cloudProps, apiv1.Networks{}, apiv1.NewVMEnv(nil))
+			Expect(err).ToNot(HaveOccurred())
+			env := string(runner.PutContents[filepath.Join(tmpDir, "vms/vm-uuid-vm-1/rootfs/var/vcap/bosh/warden-cpi-agent-env.json")])
+			Expect(env).To(ContainSubstring(`"ephemeral":""`))
+			Expect(env).ToNot(ContainSubstring(filepath.Join(tmpDir, "disks")))
+		})
+	})
+
 	Describe("Create (ext4 branch)", func() {
 		var ext4Builder *driverfakes.FakeDomainBuilder
 

@@ -125,6 +125,15 @@ var _ = Describe("VM (integration)", func() {
 				dumpLXCGuest(conn, v.ID().AsString(), filepath.Join(tmpDir, "vms", v.ID().AsString(), "rootfs"))
 				Fail(fmt.Sprintf("%q not in the guest's agent log after 3m (log: %q)", want, readLog()))
 			}
+			// Bootstrap must get past the ephemeral disk lookup without chasing
+			// the host's image path, which the guest can't see (an agent with
+			// virtio resolution waits for it; newer agents then abort).
+			const pastEphemeralLookup = "Setting up ephemeral disk"
+			for !strings.Contains(readLog(), pastEphemeralLookup) && time.Now().Before(deadline) {
+				time.Sleep(2 * time.Second)
+			}
+			Expect(readLog()).To(ContainSubstring(pastEphemeralLookup), "agent bootstrap never got past the ephemeral disk lookup")
+			Expect(readLog()).ToNot(ContainSubstring(filepath.Join(tmpDir, "disks")), "the guest's agent looked for a host disk path")
 			time.Sleep(15 * time.Second)
 			agentOutput := readLog()
 			lines := strings.Split(strings.TrimSpace(agentOutput), "\n")

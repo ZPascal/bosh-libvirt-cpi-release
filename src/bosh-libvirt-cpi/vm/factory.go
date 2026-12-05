@@ -193,9 +193,16 @@ func (f Factory) Create(
 	// The agent resolves the ephemeral disk at bootstrap. Kernel-boot guests use
 	// virtio device resolution (see configureAgentForVirtioDisks), so they need
 	// the guest device (vdb in the domain XML), not the image path on the host.
+	// LXC guests have no ephemeral device and can't see the host path: an agent
+	// with virtio resolution would wait for it (newer agents then abort
+	// bootstrap). An empty hint means no ephemeral disk; /var/vcap/data stays
+	// on the rootfs (provisionLXCRootfs).
 	ephemeralHint := apiv1.NewDiskHintFromString(ephemeralDisk.ImagePath())
-	if f.domBuilder.DiskImageFormat() == "ext4" {
+	switch f.domBuilder.DiskImageFormat() {
+	case "ext4":
 		ephemeralHint = apiv1.NewDiskHintFromString("/dev/vdb")
+	case "dir":
+		ephemeralHint = apiv1.NewDiskHintFromString("")
 	}
 
 	// Build initial agent env, persist for later use by the agent.
