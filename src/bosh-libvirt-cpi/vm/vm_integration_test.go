@@ -129,6 +129,7 @@ var _ = Describe("VM (integration)", func() {
 			// the host's image path, which the guest can't see (an agent with
 			// virtio resolution waits for it; newer agents then abort).
 			const pastEphemeralLookup = "Setting up ephemeral disk"
+			deadline = time.Now().Add(time.Minute)
 			for !strings.Contains(readLog(), pastEphemeralLookup) && time.Now().Before(deadline) {
 				time.Sleep(2 * time.Second)
 			}
