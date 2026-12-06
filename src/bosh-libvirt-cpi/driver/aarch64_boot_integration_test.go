@@ -55,7 +55,9 @@ var _ = Describe("aarch64 guest boot (integration)", func() {
 
 	AfterEach(func() {
 		GinkgoWriter.Write([]byte("=== guest console ===\n" + consoleLog()))
-		_ = d.DestroyDomain(id)
+		if d != nil {
+			_ = d.DestroyDomain(id)
+		}
 		if conn != nil {
 			conn.Close()
 		}
