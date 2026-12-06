@@ -274,7 +274,12 @@ var _ = Describe("vm.Factory", func() {
 			}
 		})
 
-		It("sets RootDisk and EphemeralDisk from stemcell and ephemeral disk", func() {
+		It("clones the stemcell image into a per-VM root disk", func() {
+			var calls [][]string
+			runner.ExecuteFunc = func(path string, args ...string) (string, int, error) {
+				calls = append(calls, append([]string{path}, args...))
+				return "", 0, nil
+			}
 			_, err := factory.Create(
 				apiv1.NewAgentID("agent-1"),
 				stemcell,
@@ -284,7 +289,53 @@ var _ = Describe("vm.Factory", func() {
 			)
 			Expect(err).ToNot(HaveOccurred())
 
-			Expect(vboxBuilder.LastBuildDomainDisks.RootDisk).To(Equal("/stemcells/sc-1/image.vmdk"))
+			rootDisk := filepath.Join(tmpDir, "vms", "vm-uuid-vm-1", "root.vmdk")
+			Expect(calls).To(ContainElement([]string{"qemu-img", "convert", "-O", "vmdk", "/stemcells/sc-1/image.vmdk", rootDisk}))
+		})
+
+		It("fails and cleans up when cloning the root disk fails", func() {
+			runner.ExecuteFunc = func(path string, args ...string) (string, int, error) {
+				if path == "qemu-img" && len(args) > 0 && args[0] == "convert" {
+					return "boom", 1, errors.New("convert failed")
+				}
+				return "", 0, nil
+			}
+			_, err := factory.Create(
+				apiv1.NewAgentID("agent-1"),
+				stemcell,
+				cloudProps,
+				apiv1.Networks{},
+				apiv1.NewVMEnv(nil),
+			)
+			Expect(err).To(HaveOccurred())
+			Expect(err.Error()).To(ContainSubstring("Cloning stemcell root disk"))
+		})
+
+		It("sets ConfigDisk to the env.iso store path", func() {
+			_, err := factory.Create(
+				apiv1.NewAgentID("agent-1"),
+				stemcell,
+				cloudProps,
+				apiv1.Networks{},
+				apiv1.NewVMEnv(nil),
+			)
+			Expect(err).ToNot(HaveOccurred())
+
+			expectedIsoPath := filepath.Join(tmpDir, "vms", "vm-uuid-vm-1", "env.iso")
+			Expect(vboxBuilder.LastBuildDomainDisks.ConfigDisk).To(Equal(expectedIsoPath))
+		})
+
+		It("sets RootDisk to the per-VM clone and EphemeralDisk from the ephemeral disk", func() {
+			_, err := factory.Create(
+				apiv1.NewAgentID("agent-1"),
+				stemcell,
+				cloudProps,
+				apiv1.Networks{},
+				apiv1.NewVMEnv(nil),
+			)
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(vboxBuilder.LastBuildDomainDisks.RootDisk).To(Equal(filepath.Join(tmpDir, "vms", "vm-uuid-vm-1", "root.vmdk")))
 			// EphemeralDisk is the image path returned by the disk factory; it ends with disk.img.
 			Expect(vboxBuilder.LastBuildDomainDisks.EphemeralDisk).To(ContainSubstring("disk.img"))
 		})

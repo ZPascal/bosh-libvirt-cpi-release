@@ -900,7 +900,8 @@ func (f Factory) provisionExt4Rootfs(
 
 // provisionVBoxConfigDrive prepares a VBox (vmdk) config drive ISO for the VM.
 // It marshals the agent env into an ISO 9660 image, stores it as env.iso in the
-// VM store, and returns DomainDiskPaths with ConfigDisk set to the ISO path.
+// VM store, clones the stemcell image into a per-VM root.vmdk, and returns
+// DomainDiskPaths with ConfigDisk set to the ISO path.
 func (f Factory) provisionVBoxConfigDrive(
 	vm VMImpl,
 	stemcell bstem.Stemcell,
@@ -925,8 +926,17 @@ func (f Factory) provisionVBoxConfigDrive(
 	if err := vm.store.Put("env.iso", isoBytes); err != nil {
 		return driver.DomainDiskPaths{}, bosherr.WrapError(err, "Writing env.iso to VM store")
 	}
+	// Give every VM its own root disk. The stemcell image is already attached
+	// to the stemcell domain, and VirtualBox refuses to attach a normal medium
+	// to a second machine; sharing it would also let VMs write to the stemcell.
+	// qemu-img convert writes a fresh VMDK descriptor, so VirtualBox does not
+	// see a duplicate medium UUID (as it would with a plain cp).
+	rootDisk := vm.store.Path("root.vmdk")
+	if out, _, err := f.runner.Execute("qemu-img", "convert", "-O", "vmdk", stemcell.ImagePath(), rootDisk); err != nil {
+		return driver.DomainDiskPaths{}, bosherr.WrapErrorf(err, "Cloning stemcell root disk: %s", out)
+	}
 	return driver.DomainDiskPaths{
-		RootDisk:      stemcell.ImagePath(),
+		RootDisk:      rootDisk,
 		EphemeralDisk: ephemeralDisk.ImagePath(),
 		ConfigDisk:    vm.store.Path("env.iso"),
 	}, nil
