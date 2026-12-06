@@ -41,16 +41,29 @@ func diskTargetFromXML(deviceXML string) string {
 	return d.Target.Dev
 }
 
-// domainHasTarget reports whether the domain XML still has a disk at target.
-func domainHasTarget(domainXML, target string) bool {
+// domainDiskTargets returns the <target dev> of every disk in the domain XML.
+func domainDiskTargets(domainXML string) ([]string, error) {
 	var dom struct {
 		Disks []diskTargetXML `xml:"devices>disk"`
 	}
 	if err := xml.Unmarshal([]byte(domainXML), &dom); err != nil {
+		return nil, err
+	}
+	targets := make([]string, 0, len(dom.Disks))
+	for _, d := range dom.Disks {
+		targets = append(targets, d.Target.Dev)
+	}
+	return targets, nil
+}
+
+// domainHasTarget reports whether the domain XML still has a disk at target.
+func domainHasTarget(domainXML, target string) bool {
+	targets, err := domainDiskTargets(domainXML)
+	if err != nil {
 		return false
 	}
-	for _, d := range dom.Disks {
-		if d.Target.Dev == target {
+	for _, t := range targets {
+		if t == target {
 			return true
 		}
 	}

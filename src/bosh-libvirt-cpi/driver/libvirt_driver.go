@@ -256,6 +256,21 @@ func (d LibvirtDriver) DetachDevice(id, xml string) error {
 	})
 }
 
+// DiskTargets returns the target devs of the domain's disks, from the live
+// domain while it runs: a disk the guest hasn't released yet is still there.
+func (d LibvirtDriver) DiskTargets(id string) ([]string, error) {
+	var targets []string
+	err := d.withDomain(id, func(dom *libvirt.Domain) error {
+		domXML, err := dom.GetXMLDesc(0)
+		if err != nil {
+			return err
+		}
+		targets, err = domainDiskTargets(domXML)
+		return err
+	})
+	return targets, err
+}
+
 // waitForDiskRemoval polls the live domain until the guest has released the
 // disk at target, so the image can be attached elsewhere right away (QEMU
 // holds a write lock on it until then).

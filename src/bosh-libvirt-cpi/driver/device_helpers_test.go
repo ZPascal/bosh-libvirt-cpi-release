@@ -53,5 +53,9 @@ var _ = Describe("device detach helpers", func() {
 		It("reports a detached target as gone", func() {
 			Expect(driver.DomainHasTarget(domXML, "vdd")).To(BeFalse())
 		})
+
+		It("lists every disk target", func() {
+			Expect(driver.DomainDiskTargets(domXML)).To(Equal([]string{"vda", "vdc"}))
+		})
 	})
 })

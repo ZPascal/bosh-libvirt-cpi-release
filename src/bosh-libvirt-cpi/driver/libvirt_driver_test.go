@@ -223,6 +223,8 @@ var _ = Describe("LibvirtDriver", func() {
 		It("returns error when lookup returns nil domain with no error", func() {
 			Expect(d.AttachDevice("vm-1", "<disk/>")).To(HaveOccurred())
 			Expect(d.DetachDevice("vm-1", "<disk/>")).To(HaveOccurred())
+			_, err := d.DiskTargets("vm-1")
+			Expect(err).To(HaveOccurred())
 		})
 	})
 

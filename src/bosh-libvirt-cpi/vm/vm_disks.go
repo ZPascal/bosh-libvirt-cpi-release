@@ -125,10 +125,23 @@ func (vm VMImpl) hotplugPersistentDisk(disk bdisk.Disk) (apiv1.DiskHint, bool, e
 		return apiv1.DiskHint{}, false, nil
 	}
 
+	// Targets the domain has a disk at. Records alone can be stale: a detach the
+	// guest hasn't acknowledged leaves the device in the live domain.
+	live, err := vm.domainDiskTargets()
+	if err != nil {
+		return apiv1.DiskHint{}, true, err
+	}
+
 	// Already hot-plugged (e.g. bosh cck "reattach disk"): attaching the same
-	// image again would fail on QEMU's image lock, so return the same hint.
+	// image again would fail on QEMU's image lock, so return the same hint. A
+	// record whose device isn't in the domain (the CPI died between saving it
+	// and attaching) is attached again at its reserved target.
+	var target string
 	if rec, err := records.Get(disk.ID()); err == nil && rec.Target != "" {
-		return persistentDiskHint(rec.Serial, rec.Target), true, nil
+		if live[rec.Target] {
+			return persistentDiskHint(rec.Serial, rec.Target), true, nil
+		}
+		target = rec.Target
 	}
 
 	format, err := disk.Format()
@@ -136,9 +149,11 @@ func (vm VMImpl) hotplugPersistentDisk(disk bdisk.Disk) (apiv1.DiskHint, bool, e
 		return apiv1.DiskHint{}, true, err
 	}
 
-	target, err := vm.freePersistentDiskTarget()
-	if err != nil {
-		return apiv1.DiskHint{}, true, err
+	if target == "" {
+		target, err = vm.freePersistentDiskTarget(live)
+		if err != nil {
+			return apiv1.DiskHint{}, true, err
+		}
 	}
 
 	xml, err := vm.domBuilder.BuildPersistentDiskXML(disk.ImagePath(), format, target, serial)
@@ -174,7 +189,21 @@ func persistentDiskHint(serial, target string) apiv1.DiskHint {
 	})
 }
 
-func (vm VMImpl) freePersistentDiskTarget() (string, error) {
+func (vm VMImpl) domainDiskTargets() (map[string]bool, error) {
+	targets, err := vm.driver.DiskTargets(vm.cid.AsString())
+	if err != nil {
+		return nil, bosherr.WrapError(err, "Listing the domain's disks")
+	}
+	live := map[string]bool{}
+	for _, t := range targets {
+		live[t] = true
+	}
+	return live, nil
+}
+
+// freePersistentDiskTarget returns the first target that neither a record nor
+// the domain (live) uses.
+func (vm VMImpl) freePersistentDiskTarget(live map[string]bool) (string, error) {
 	records := diskAttachmentRecords{vm.store}
 	ids, err := records.List()
 	if err != nil {
@@ -182,6 +211,9 @@ func (vm VMImpl) freePersistentDiskTarget() (string, error) {
 	}
 
 	used := map[string]bool{}
+	for t := range live {
+		used[t] = true
+	}
 	for _, id := range ids {
 		rec, err := records.Get(id)
 		if err != nil {

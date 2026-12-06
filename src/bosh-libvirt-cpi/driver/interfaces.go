@@ -18,6 +18,8 @@ type Driver interface {
 	// domain's persistent config and, when it is running, to the live domain.
 	AttachDevice(id, xml string) error
 	DetachDevice(id, xml string) error
+	// DiskTargets returns the target devs (e.g. "vdc") of the domain's disks.
+	DiskTargets(id string) ([]string, error)
 
 	// Storage
 	CreateStorageVol(poolName, volName string, sizeMB int) (string, error)

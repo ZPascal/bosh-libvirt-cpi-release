@@ -46,6 +46,10 @@ type FakeDriver struct {
 	DetachDeviceCalls []DeviceCall
 	DetachDeviceErr   error
 
+	DiskTargetsID     string
+	DiskTargetsResult []string
+	DiskTargetsErr    error
+
 	IsMissingDomainErrInput  error
 	IsMissingDomainErrResult bool
 }
@@ -66,6 +70,11 @@ func (d *FakeDriver) AttachDevice(id, xml string) error {
 func (d *FakeDriver) DetachDevice(id, xml string) error {
 	d.DetachDeviceCalls = append(d.DetachDeviceCalls, DeviceCall{ID: id, XML: xml})
 	return d.DetachDeviceErr
+}
+
+func (d *FakeDriver) DiskTargets(id string) ([]string, error) {
+	d.DiskTargetsID = id
+	return d.DiskTargetsResult, d.DiskTargetsErr
 }
 
 func (d *FakeDriver) DefineDomain(xml string) error {

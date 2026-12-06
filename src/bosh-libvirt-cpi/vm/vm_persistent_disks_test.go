@@ -87,6 +87,7 @@ var _ = Describe("VMImpl persistent disks (hot-plug)", func() {
 		first, err := vmImpl.AttachDisk(d)
 		Expect(err).ToNot(HaveOccurred())
 
+		drv.DiskTargetsResult = []string{"vda", "vdb", "vdc"}
 		drv.AttachDeviceErr = errors.New("Failed to get write lock") // what QEMU says on a 2nd open
 		second, err := vmImpl.AttachDisk(d)
 		Expect(err).ToNot(HaveOccurred())
@@ -96,6 +97,40 @@ var _ = Describe("VMImpl persistent disks (hot-plug)", func() {
 		ids, err := vmImpl.DiskIDs()
 		Expect(err).ToNot(HaveOccurred())
 		Expect(ids).To(Equal([]apiv1.DiskCID{apiv1.NewDiskCID(diskCID)}))
+	})
+
+	It("attaches again at the reserved target when the record's device is not in the domain", func() {
+		d := newDisk(diskCID)
+		_, err := vmImpl.AttachDisk(newDisk("disk-fedcba9876543210-1111")) // vdc
+		Expect(err).ToNot(HaveOccurred())
+		_, err = vmImpl.AttachDisk(d) // vdd
+		Expect(err).ToNot(HaveOccurred())
+
+		// e.g. the CPI was killed after saving the record but before attaching.
+		drv.DiskTargetsResult = []string{"vda", "vdb", "vdc"}
+		hint, err := vmImpl.AttachDisk(d)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(drv.AttachDeviceCalls).To(HaveLen(3))
+		Expect(builder.PersistentDiskXMLArgs[2]).To(Equal("vdd"))
+		Expect(hint).To(Equal(apiv1.NewDiskHintFromMap(map[string]interface{}{
+			"id":        serial,
+			"volume_id": serial,
+			"path":      "/dev/vdd",
+		})))
+	})
+
+	It("skips targets the live domain still has without a record (detach not acked by the guest)", func() {
+		drv.DiskTargetsResult = []string{"vda", "vdb", "vdc"}
+		_, err := vmImpl.AttachDisk(newDisk(diskCID))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(builder.PersistentDiskXMLArgs[2]).To(Equal("vdd"))
+	})
+
+	It("fails the attach when the domain's disks can't be listed", func() {
+		drv.DiskTargetsErr = errors.New("domain not found")
+		_, err := vmImpl.AttachDisk(newDisk(diskCID))
+		Expect(err).To(MatchError(ContainSubstring("domain not found")))
+		Expect(drv.AttachDeviceCalls).To(BeEmpty())
 	})
 
 	It("attaches and detaches a raw image (dd fallback) with the raw format", func() {

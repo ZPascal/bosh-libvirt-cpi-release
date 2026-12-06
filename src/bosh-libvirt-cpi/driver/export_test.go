@@ -5,4 +5,5 @@ var (
 	IsDeviceMissing   = isDeviceMissing
 	DiskTargetFromXML = diskTargetFromXML
 	DomainHasTarget   = domainHasTarget
+	DomainDiskTargets = domainDiskTargets
 )
