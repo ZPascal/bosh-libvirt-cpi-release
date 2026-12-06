@@ -12,7 +12,24 @@ type LXCDomainBuilder struct{}
 
 func (b LXCDomainBuilder) DiskImageFormat() string { return "dir" }
 
+// nativeArchOnly rejects a guest architecture other than the libvirt host's
+// for backends that run the guest on the host CPU without emulation, where it
+// would otherwise start and then fail silently (exec format error).
+func nativeArchOnly(backend string, props driver.VMDomainProps) error {
+	arch := props.Arch
+	if arch == "" {
+		arch = "x86_64"
+	}
+	if props.HostArch != "" && arch != props.HostArch {
+		return fmt.Errorf("%s can't run %s stemcells on an %s host", backend, arch, props.HostArch)
+	}
+	return nil
+}
+
 func (b LXCDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, disks driver.DomainDiskPaths) (string, error) {
+	if err := nativeArchOnly("LXC", props); err != nil {
+		return "", err
+	}
 	ifaceXML := ""
 	// Always enable SYS_ADMIN so containers can run sysctl (required by BOSH postgres pre-start).
 	// Also enable privnet for proper network namespace isolation when a MAC address is provided.

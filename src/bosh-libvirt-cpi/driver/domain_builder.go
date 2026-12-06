@@ -21,7 +21,7 @@ type VMDomainProps struct {
 	Kernel string
 	// Arch is the guest architecture ("x86_64" or "aarch64"; empty = x86_64),
 	// HostArch the libvirt host's (empty = x86_64). On QEMU a guest of another
-	// architecture is emulated (TCG).
+	// architecture is emulated (TCG); LXC and VirtualBox reject one.
 	Arch     string
 	HostArch string
 }

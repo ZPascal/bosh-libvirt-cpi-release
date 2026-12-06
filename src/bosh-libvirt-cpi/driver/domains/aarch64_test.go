@@ -129,6 +129,22 @@ var _ = Describe("aarch64 guests", func() {
 		Expect(err).To(MatchError(ContainSubstring("kernel")))
 	})
 
+	It("runs native stemcells on LXC and VirtualBox but rejects foreign ones (no emulation)", func() {
+		for name, b := range map[string]driver.DomainBuilder{
+			"LXC": domains.LXCDomainBuilder{}, "VirtualBox": domains.VBoxDomainBuilder{},
+		} {
+			_, err := b.BuildDomain("vm-1", driver.VMDomainProps{Arch: "aarch64", HostArch: "aarch64"}, disks)
+			Expect(err).ToNot(HaveOccurred(), name)
+			_, err = b.BuildDomain("vm-1", driver.VMDomainProps{Arch: "x86_64", HostArch: "x86_64"}, disks)
+			Expect(err).ToNot(HaveOccurred(), name)
+
+			_, err = b.BuildDomain("vm-1", driver.VMDomainProps{Arch: "aarch64", HostArch: "x86_64"}, disks)
+			Expect(err).To(MatchError(name + " can't run aarch64 stemcells on an x86_64 host"))
+			_, err = b.BuildDomain("vm-1", driver.VMDomainProps{HostArch: "aarch64"}, disks)
+			Expect(err).To(MatchError(ContainSubstring("x86_64 stemcells on an aarch64 host")), name)
+		}
+	})
+
 	It("emulates x86_64 guests on an aarch64 host", func() {
 		for _, kernel := range []string{"", "/boot/vmlinuz"} {
 			p := driver.VMDomainProps{CPUs: 1, MemoryMB: 512, Kernel: kernel, Arch: "x86_64", HostArch: "aarch64"}

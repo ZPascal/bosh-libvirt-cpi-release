@@ -13,6 +13,9 @@ type VBoxDomainBuilder struct{}
 func (b VBoxDomainBuilder) DiskImageFormat() string { return "vmdk" }
 
 func (b VBoxDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, disks driver.DomainDiskPaths) (string, error) {
+	if err := nativeArchOnly("VirtualBox", props); err != nil {
+		return "", err
+	}
 	network := props.Network
 	if network == "" {
 		network = "default"
