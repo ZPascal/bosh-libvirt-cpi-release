@@ -31,7 +31,7 @@ BOSH Director
     ▼
 bosh-libvirt-cpi  ──── libvirt API (local socket or SSH tunnel) ────▶  libvirtd
                                                                            │
-                                                        ┌──────────────────┼
+                                                        ┌──────────────────┤
                                                         ▼                  ▼
                                                     QEMU/KVM              LXC
 ```
