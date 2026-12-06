@@ -10,6 +10,8 @@ type FakeDomainBuilder struct {
 
 	BuildStemcellDomainXML string
 	BuildStemcellDomainErr error
+	// BuildStemcellDomainArchs is arch, hostArch of the last call.
+	BuildStemcellDomainArchs []string
 
 	DiskImageFormatResult string
 
@@ -26,7 +28,8 @@ func (b *FakeDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, d
 	return b.BuildDomainXML, b.BuildDomainErr
 }
 
-func (b *FakeDomainBuilder) BuildStemcellDomain(id string, imagePath string) (string, error) {
+func (b *FakeDomainBuilder) BuildStemcellDomain(id, imagePath, arch, hostArch string) (string, error) {
+	b.BuildStemcellDomainArchs = []string{arch, hostArch}
 	return b.BuildStemcellDomainXML, b.BuildStemcellDomainErr
 }
 

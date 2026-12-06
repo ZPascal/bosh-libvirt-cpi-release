@@ -60,8 +60,14 @@ func (s StemcellImpl) Architecture() (string, error) {
 	return NormalizeArch(string(b)), nil
 }
 
-func (s StemcellImpl) Prepare() error {
-	xml, err := s.domBuilder.BuildStemcellDomain(s.cid.AsString(), s.ImagePath())
+// Prepare defines the stemcell's placeholder domain for guest architecture arch.
+func (s StemcellImpl) Prepare(arch string) error {
+	hostArch, err := s.driver.HostArch()
+	if err != nil {
+		return bosherr.WrapErrorf(err, "Reading libvirt host architecture")
+	}
+
+	xml, err := s.domBuilder.BuildStemcellDomain(s.cid.AsString(), s.ImagePath(), arch, hostArch)
 	if err != nil {
 		return bosherr.WrapErrorf(err, "Building stemcell domain XML")
 	}

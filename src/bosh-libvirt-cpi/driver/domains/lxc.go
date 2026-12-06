@@ -59,7 +59,7 @@ func (b LXCDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, dis
 	return xml, nil
 }
 
-func (b LXCDomainBuilder) BuildStemcellDomain(id string, imagePath string) (string, error) {
+func (b LXCDomainBuilder) BuildStemcellDomain(id, imagePath, _, _ string) (string, error) {
 	xml := fmt.Sprintf(`<domain type='lxc'>
   <name>%s</name>
   <memory unit='KiB'>524288</memory>

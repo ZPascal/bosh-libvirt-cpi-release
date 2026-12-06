@@ -97,13 +97,14 @@ func (f Factory) ImportFromPath(imagePath, arch string) (Stemcell, error) {
 
 	stemcell := f.newStemcell(apiv1.NewStemcellCID(id))
 
-	err = f.runner.Put(filepath.Join(stemcellPath, architectureFile), []byte(NormalizeArch(arch)))
+	arch = NormalizeArch(arch)
+	err = f.runner.Put(filepath.Join(stemcellPath, architectureFile), []byte(arch))
 	if err != nil {
 		f.cleanUpPartialImport(stemcell)
 		return nil, bosherr.WrapErrorf(err, "Recording stemcell architecture")
 	}
 
-	err = stemcell.Prepare()
+	err = stemcell.Prepare(arch)
 	if err != nil {
 		f.cleanUpPartialImport(stemcell)
 		return nil, bosherr.WrapErrorf(err, "Preparing stemcell")

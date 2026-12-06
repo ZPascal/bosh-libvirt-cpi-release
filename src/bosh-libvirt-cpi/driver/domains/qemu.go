@@ -106,13 +106,24 @@ func (b QEMUDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
 	return xml, nil
 }
 
-func (b QEMUDomainBuilder) BuildStemcellDomain(id string, imagePath string) (string, error) {
-	xml := fmt.Sprintf(`<domain type='kvm'>
+// BuildStemcellDomain is the placeholder domain for the stemcell's guest
+// architecture; libvirt refuses to define one the host can't run (e.g. an
+// x86_64 KVM domain on an aarch64 host).
+func (b QEMUDomainBuilder) BuildStemcellDomain(id, imagePath, arch, hostArch string) (string, error) {
+	osFeatures := `<os><type arch='x86_64' machine='pc'>hvm</type></os>
+  <features><acpi/><apic/></features>`
+	if arch == "aarch64" {
+		// No <acpi/>: on virt it needs UEFI firmware. The domain never starts.
+		osFeatures = `<os><type arch='aarch64' machine='virt'>hvm</type></os>`
+	} else {
+		arch = "x86_64"
+	}
+
+	xml := fmt.Sprintf(`<domain type='%s'>
   <name>%s</name>
   <memory unit='KiB'>524288</memory>
   <vcpu>1</vcpu>
-  <os><type arch='x86_64' machine='pc'>hvm</type></os>
-  <features><acpi/><apic/></features>
+  %s
   <devices>
     <disk type='file' device='disk'>
       <driver name='qemu' type='qcow2'/>
@@ -122,7 +133,7 @@ func (b QEMUDomainBuilder) BuildStemcellDomain(id string, imagePath string) (str
     <serial type='pty'><target port='0'/></serial>
     <console type='pty'><target type='serial' port='0'/></console>
   </devices>
-</domain>`, xmlEscape(id), xmlEscape(imagePath))
+</domain>`, qemuDomainType(arch, hostArch), xmlEscape(id), osFeatures, xmlEscape(imagePath))
 	return xml, nil
 }
 
@@ -141,8 +152,8 @@ func (b QEMUKernelDomainBuilder) BuildDomain(id string, props driver.VMDomainPro
 	return QEMUDomainBuilder{}.BuildDomain(id, props, disks)
 }
 
-func (b QEMUKernelDomainBuilder) BuildStemcellDomain(id string, imagePath string) (string, error) {
-	return QEMUDomainBuilder{}.BuildStemcellDomain(id, imagePath)
+func (b QEMUKernelDomainBuilder) BuildStemcellDomain(id, imagePath, arch, hostArch string) (string, error) {
+	return QEMUDomainBuilder{}.BuildStemcellDomain(id, imagePath, arch, hostArch)
 }
 
 // qemuPersistentDiskXML is the hot-pluggable virtio disk for a persistent disk

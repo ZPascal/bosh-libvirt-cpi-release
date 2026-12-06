@@ -38,7 +38,9 @@ type DomainDiskPaths struct {
 // DomainBuilder produces libvirt XML domain definitions for a specific backend.
 type DomainBuilder interface {
 	BuildDomain(id string, props VMDomainProps, disks DomainDiskPaths) (string, error)
-	BuildStemcellDomain(id string, imagePath string) (string, error)
+	// BuildStemcellDomain returns the (never started) placeholder domain for a
+	// stemcell of guest architecture arch on a libvirt host of hostArch.
+	BuildStemcellDomain(id, imagePath, arch, hostArch string) (string, error)
 	DiskImageFormat() string // "vmdk", "raw", "qcow2"
 	// BuildPersistentDiskXML returns the <disk> device XML that attaches the
 	// persistent disk image (format "qcow2" or "raw") at target (e.g. "vdc")

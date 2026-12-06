@@ -84,16 +84,35 @@ var _ = Describe("QEMUDomainBuilder", func() {
 
 	Describe("BuildStemcellDomain", func() {
 		It("contains stemcell name and image path", func() {
-			xml, err := builder.BuildStemcellDomain("sc-kvm-1", "/image.qcow2")
+			xml, err := builder.BuildStemcellDomain("sc-kvm-1", "/image.qcow2", "x86_64", "x86_64")
 			Expect(err).To(BeNil())
 			Expect(xml).To(ContainSubstring("sc-kvm-1"))
 			Expect(xml).To(ContainSubstring("/image.qcow2"))
 		})
 
 		It("uses kvm domain type", func() {
-			xml, err := builder.BuildStemcellDomain("sc-kvm-2", "/img.qcow2")
+			xml, err := builder.BuildStemcellDomain("sc-kvm-2", "/img.qcow2", "x86_64", "x86_64")
 			Expect(err).To(BeNil())
 			Expect(xml).To(ContainSubstring("type='kvm'"))
+		})
+
+		It("defines an aarch64 stemcell as a KVM virt domain on an aarch64 host", func() {
+			xml, err := builder.BuildStemcellDomain("sc-arm", "/img.ext4", "aarch64", "aarch64")
+			Expect(err).To(BeNil())
+			Expect(xml).To(ContainSubstring("<domain type='kvm'>"))
+			Expect(xml).To(ContainSubstring("arch='aarch64' machine='virt'"))
+			Expect(xml).ToNot(ContainSubstring("<acpi/>"))
+		})
+
+		It("emulates the placeholder when the stemcell's architecture isn't the host's", func() {
+			xml, err := builder.BuildStemcellDomain("sc-arm", "/img.ext4", "aarch64", "x86_64")
+			Expect(err).To(BeNil())
+			Expect(xml).To(ContainSubstring("<domain type='qemu'>"))
+
+			xml, err = builder.BuildStemcellDomain("sc-x86", "/img.qcow2", "x86_64", "aarch64")
+			Expect(err).To(BeNil())
+			Expect(xml).To(ContainSubstring("<domain type='qemu'>"))
+			Expect(xml).To(ContainSubstring("arch='x86_64' machine='pc'"))
 		})
 	})
 })

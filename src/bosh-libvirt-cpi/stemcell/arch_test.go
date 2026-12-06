@@ -28,6 +28,7 @@ var _ = Describe("stemcell architecture", func() {
 	Describe("import and lookup", func() {
 		var (
 			runner  *driverfakes.FakeRunner
+			builder *driverfakes.FakeDomainBuilder
 			factory stemcell.Factory
 			fakeFS  *stemcellfakes.FakeFS
 		)
@@ -36,10 +37,11 @@ var _ = Describe("stemcell architecture", func() {
 			logger := boshlog.NewLogger(boshlog.LevelNone)
 			fakeFS = stemcellfakes.NewFakeFS(boshsys.NewOsFileSystem(logger))
 			runner = &driverfakes.FakeRunner{}
+			builder = &driverfakes.FakeDomainBuilder{DiskImageFormatResult: "qcow2", BuildStemcellDomainXML: "<domain/>"}
 			factory = stemcell.NewFactory(
 				stemcell.FactoryOpts{DirPath: "/store/stemcells"},
-				&driverfakes.FakeDriver{},
-				&driverfakes.FakeDomainBuilder{DiskImageFormatResult: "qcow2", BuildStemcellDomainXML: "<domain/>"},
+				&driverfakes.FakeDriver{HostArchResult: "aarch64"},
+				builder,
 				runner, fakeFS,
 				&stemcellfakes.FakeUUIDGen{GeneratedUUID: "uuid-1"},
 				&stemcellfakes.FakeCompressor{},
@@ -56,6 +58,7 @@ var _ = Describe("stemcell architecture", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(string(runner.PutContents["/store/stemcells/sc-uuid-1/architecture"])).To(Equal("aarch64"))
 			Expect(sc.Architecture()).To(Equal("aarch64"))
+			Expect(builder.BuildStemcellDomainArchs).To(Equal([]string{"aarch64", "aarch64"}), "placeholder domain for the stemcell's and the host's architecture")
 
 			found, err := factory.Find(apiv1.NewStemcellCID("sc-uuid-1"))
 			Expect(err).ToNot(HaveOccurred())
