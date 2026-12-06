@@ -101,7 +101,7 @@ instance_groups:
           certificate: ((nats_clients_hm_tls.certificate))
           private_key: ((nats_clients_hm_tls.private_key))
     postgres: &db
-      listen_address: 0.0.0.0
+      listen_address: 127.0.0.1
       host: 127.0.0.1
       user: postgres
       password: postgres-password
@@ -109,11 +109,13 @@ instance_groups:
       adapter: postgres
       additional_config:
         max_connections: 32
+      # Only the co-located director/HM connect (host: 127.0.0.1); keep the
+      # trust rule local so the BOSH DB is not open to the VM's network.
       pg_hba:
       - type: host
         database: all
         user: all
-        address: 0.0.0.0/0
+        address: 127.0.0.1/32
         method: trust
     blobstore:
       address: ((internal_ip))
