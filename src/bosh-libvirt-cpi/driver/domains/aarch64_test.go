@@ -108,7 +108,9 @@ var _ = Describe("aarch64 guests", func() {
 					rootPorts++
 				}
 			}
-			Expect(rootPorts).To(Equal(8), "free PCIe root ports for hot-plugged persistent disks")
+			// vda, vdb, the NIC and the memballoon take 4; 8 stay free for
+			// hot-plugged persistent disks.
+			Expect(rootPorts).To(Equal(4+8), "PCIe root ports for the cold-plugged devices plus 8 for hot-plugged persistent disks")
 		})
 
 		It("uses KVM with the host CPU on an aarch64 host ("+name+")", func() {

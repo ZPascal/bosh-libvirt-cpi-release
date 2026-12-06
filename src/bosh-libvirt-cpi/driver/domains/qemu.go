@@ -175,10 +175,15 @@ func ephemeralFormat(disks driver.DomainDiskPaths) string {
 	return disks.EphemeralFormat
 }
 
-// aarch64RootPorts is the number of extra PCIe root ports on aarch64 (virt)
-// domains: virt has no conventional PCI bus, so every hot-plugged persistent
-// disk needs a free root port.
+// aarch64RootPorts is the number of PCIe root ports left free for hot-plugged
+// persistent disks on aarch64 (virt) domains: virt has no conventional PCI
+// bus, so every hot-plugged disk needs a free root port.
 const aarch64RootPorts = 8
+
+// aarch64ColdPluggedPCIe is the number of root ports libvirt fills at define
+// time with the domain's own virtio devices: vda, vdb, the NIC and the
+// default memballoon.
+const aarch64ColdPluggedPCIe = 4
 
 // aarch64Domain is an aarch64 "virt" machine with direct kernel boot. On an
 // aarch64 host it runs under KVM with the host CPU, elsewhere it is emulated
@@ -195,7 +200,7 @@ func aarch64Domain(id string, props driver.VMDomainProps, disks driver.DomainDis
 
 	// index 0 must be the pcie-root on virt; the root ports hang off it.
 	rootPorts := "\n    <controller type='pci' index='0' model='pcie-root'/>" +
-		strings.Repeat("\n    <controller type='pci' model='pcie-root-port'/>", aarch64RootPorts)
+		strings.Repeat("\n    <controller type='pci' model='pcie-root-port'/>", aarch64ColdPluggedPCIe+aarch64RootPorts)
 
 	return fmt.Sprintf(`<domain type='%s'>
   <name>%s</name>
