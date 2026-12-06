@@ -247,12 +247,68 @@ for p in check_restarts(LOG): p.wait()
 `)
 			Expect(starts()).To(Equal(0))
 		})
+
+		It("does not restart a service whose start is waiting for its dependencies", func() {
+			runPy(setup + `
+PENDING['pg_janitor'] = 1
+for p in check_restarts(LOG): p.wait()
+`)
+			Expect(starts()).To(Equal(0))
+		})
+
+		It("does not restart a service whose start program is still running", func() {
+			runPy(setup + `
+import subprocess
+START_PROCS['pg_janitor'] = subprocess.Popen(['sleep', '5'])
+for p in check_restarts(LOG): p.wait()
+START_PROCS['pg_janitor'].kill()
+`)
+			Expect(starts()).To(Equal(0))
+		})
+
+		It("does not start a service again that is already running", func() {
+			out := runPy(setup + `
+open(monit_services()['pg_janitor']['pidfile'],'w').write(str(os.getpid()))
+STARTED.discard('pg_janitor')
+print(start_monitrc_svc('pg_janitor', LOG), 'pg_janitor' in STARTED)
+`)
+			Expect(out).To(Equal("None True"))
+			Expect(starts()).To(Equal(0))
+		})
+
+		It("drops a start waiting for its dependencies when the service is unmonitored or stopped", func() {
+			// stop_svc cancels the same way (it writes to /var/vcap, so it isn't called here).
+			runPy(setup + `
+open(monit_services()['postgres']['pidfile'],'w').write('999999')
+t = start_monitrc_svc('pg_janitor', LOG)
+unmonitor_svc('pg_janitor')
+open(monit_services()['postgres']['pidfile'],'w').write(str(os.getpid()))
+t.join()
+`)
+			Expect(starts()).To(Equal(0))
+		})
+	})
+
+	It("keeps a service running on unmonitor and only stops watching it", func() {
+		marker := filepath.Join(tmp, "calls.log")
+		ctl := filepath.Join(jobsDir, "postgres", "bin", "postgres_ctl")
+		Expect(os.WriteFile(ctl, []byte("#!/bin/sh\necho \"$1\" >> "+marker+"\n"), 0755)).To(Succeed())
+
+		out := runPy(`
+STARTED.add('postgres')
+unmonitor_svc('postgres')
+print(monit_status('postgres'))
+`)
+		Expect(out).To(Equal("(0, 0)"))
+		_, err := os.Stat(marker)
+		Expect(os.IsNotExist(err)).To(BeTrue(), "unmonitor ran the stop program")
 	})
 
 	It("is wired into start_svc, stop requests and the status XML", func() {
 		script := vm.RenderQEMUExt4InitForTest()
 		Expect(script).To(ContainSubstring("is_monitrc_managed(svc)"))
 		Expect(script).To(ContainSubstring("action=stop"))
+		Expect(script).To(ContainSubstring("unmonitor_svc(svc)"))
 		Expect(script).To(ContainSubstring("monit_status(s)"))
 		Expect(script).To(ContainSubstring("target=watchdog_loop"))
 	})
