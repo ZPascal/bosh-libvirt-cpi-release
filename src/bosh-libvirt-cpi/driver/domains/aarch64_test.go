@@ -129,6 +129,16 @@ var _ = Describe("aarch64 guests", func() {
 		Expect(err).To(MatchError(ContainSubstring("kernel")))
 	})
 
+	It("emulates x86_64 guests on an aarch64 host", func() {
+		for _, kernel := range []string{"", "/boot/vmlinuz"} {
+			p := driver.VMDomainProps{CPUs: 1, MemoryMB: 512, Kernel: kernel, Arch: "x86_64", HostArch: "aarch64"}
+			out, err := domains.QEMUDomainBuilder{}.BuildDomain("vm-1", p, disks)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(parse(out).Type).To(Equal("qemu"))
+			Expect(out).To(ContainSubstring("arch='x86_64' machine='pc'"))
+		}
+	})
+
 	It("leaves x86_64 domains byte-identical", func() {
 		for _, kernel := range []string{"", "/boot/vmlinuz"} {
 			base := driver.VMDomainProps{CPUs: 1, MemoryMB: 512, Kernel: kernel}

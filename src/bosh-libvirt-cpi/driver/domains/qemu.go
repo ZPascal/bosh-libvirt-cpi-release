@@ -29,8 +29,9 @@ func (b QEMUDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
 
 	// Direct kernel boot: boot the given kernel with the ext4 rootfs image on
 	// /dev/vda and init=/bosh-init, skipping the disk bootloader.
+	domType := qemuDomainType("x86_64", props.HostArch)
 	if props.Kernel != "" {
-		xml := fmt.Sprintf(`<domain type='kvm'>
+		xml := fmt.Sprintf(`<domain type='%s'>
   <name>%s</name>
   <memory unit='KiB'>%d</memory>
   <vcpu>%d</vcpu>
@@ -64,14 +65,14 @@ func (b QEMUDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
       <target type='serial' port='0'/>
     </console>
   </devices>
-</domain>`, xmlEscape(id), props.MemoryMB*1024, props.CPUs,
+</domain>`, domType, xmlEscape(id), props.MemoryMB*1024, props.CPUs,
 			xmlEscape(props.Kernel),
 			xmlEscape(disks.RootDisk), xmlEscape(ephemeralFormat(disks)), xmlEscape(disks.EphemeralDisk),
 			macElem, xmlEscape(network), xmlEscape(id), xmlEscape(id))
 		return xml, nil
 	}
 
-	xml := fmt.Sprintf(`<domain type='kvm'>
+	xml := fmt.Sprintf(`<domain type='%s'>
   <name>%s</name>
   <memory unit='KiB'>%d</memory>
   <vcpu>%d</vcpu>
@@ -101,7 +102,7 @@ func (b QEMUDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
       <target type='serial' port='0'/>
     </console>
   </devices>
-</domain>`, xmlEscape(id), props.MemoryMB*1024, props.CPUs, xmlEscape(disks.RootDisk), xmlEscape(ephemeralFormat(disks)), xmlEscape(disks.EphemeralDisk), macElem, xmlEscape(network), xmlEscape(id), xmlEscape(id))
+</domain>`, domType, xmlEscape(id), props.MemoryMB*1024, props.CPUs, xmlEscape(disks.RootDisk), xmlEscape(ephemeralFormat(disks)), xmlEscape(disks.EphemeralDisk), macElem, xmlEscape(network), xmlEscape(id), xmlEscape(id))
 	return xml, nil
 }
 
@@ -185,6 +186,18 @@ const aarch64RootPorts = 8
 // default memballoon.
 const aarch64ColdPluggedPCIe = 4
 
+// qemuDomainType is "kvm" when the guest runs the libvirt host's architecture
+// and "qemu" (TCG emulation) otherwise. An unknown host is taken as x86_64.
+func qemuDomainType(guestArch, hostArch string) string {
+	if hostArch == "" {
+		hostArch = "x86_64"
+	}
+	if guestArch == hostArch {
+		return "kvm"
+	}
+	return "qemu"
+}
+
 // aarch64Domain is an aarch64 "virt" machine with direct kernel boot. On an
 // aarch64 host it runs under KVM with the host CPU, elsewhere it is emulated
 // (TCG). There is no <acpi/>: direct kernel boot on virt uses a device tree.
@@ -193,9 +206,9 @@ func aarch64Domain(id string, props driver.VMDomainProps, disks driver.DomainDis
 		return "", fmt.Errorf("aarch64 guests need direct kernel boot (cloud_properties.kernel); disk boot on the virt machine would need UEFI firmware")
 	}
 
-	domType, cpu := "qemu", "<cpu mode='maximum'/>"
-	if props.HostArch == "aarch64" {
-		domType, cpu = "kvm", "<cpu mode='host-passthrough'/>"
+	domType, cpu := qemuDomainType("aarch64", props.HostArch), "<cpu mode='maximum'/>"
+	if domType == "kvm" {
+		cpu = "<cpu mode='host-passthrough'/>"
 	}
 
 	// index 0 must be the pcie-root on virt; the root ports hang off it.

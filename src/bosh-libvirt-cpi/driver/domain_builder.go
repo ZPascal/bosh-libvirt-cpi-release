@@ -20,7 +20,8 @@ type VMDomainProps struct {
 	// set, the VM boots this kernel with the ext4 root disk mounted at /dev/vda.
 	Kernel string
 	// Arch is the guest architecture ("x86_64" or "aarch64"; empty = x86_64),
-	// HostArch the libvirt host's. Different architectures are emulated (TCG).
+	// HostArch the libvirt host's (empty = x86_64). On QEMU a guest of another
+	// architecture is emulated (TCG).
 	Arch     string
 	HostArch string
 }
