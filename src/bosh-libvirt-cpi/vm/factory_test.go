@@ -336,8 +336,8 @@ var _ = Describe("vm.Factory", func() {
 
 			It("passes the ephemeral image's format to the domain (raw when qemu-img was missing)", func() {
 				runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
-					if name == "head" {
-						return "\x00\x00\x00\x00", 0, nil // dd fallback image
+					if name == "qemu-img" {
+						return "", 127, errors.New("qemu-img: not found") // dd fallback image
 					}
 					return "", 0, nil
 				}
