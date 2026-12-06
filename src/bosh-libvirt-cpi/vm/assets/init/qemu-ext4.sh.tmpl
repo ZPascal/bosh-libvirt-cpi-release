@@ -105,12 +105,15 @@ def monit_services():
     for block in re.split(r'(?m)^(?=check process )', open(f).read()):
       m = re.match(r'check process (\S+)', block)
       if not m: continue
-      d = {'job': job, 'start': None, 'stop': None, 'uid': None, 'gid': None, 'pidfile': None, 'depends': []}
-      pm = re.search(r'with pidfile (\S+)', block)
+      d = {'job': job, 'start': None, 'stop': None, 'uid': None, 'gid': None, 'pidfile': None, 'matching': None, 'depends': []}
+      # monit syntax: 'with' and 'and' are optional noise words, '=' is optional.
+      pm = re.search(r'(?:with\s+)?pidfile\s+'+q+r'?([^\s'+q+']+)', block)
       if pm: d['pidfile'] = pm.group(1)
-      sm = re.search(r'start program '+q+'([^'+q+']+)'+q+r'(?:\s+as uid (\S+) and gid (\S+))?', block)
+      mm = re.match(r'check process \S+\s+matching\s+'+q+'([^'+q+']+)'+q, block)
+      if mm: d['matching'] = mm.group(1)
+      sm = re.search(r'start program\s*=?\s*'+q+'([^'+q+']+)'+q+r'(?:\s+as\s+uid\s+(\S+))?(?:\s+(?:and\s+)?(?:as\s+)?gid\s+(\S+))?', block)
       if sm: d['start'], d['uid'], d['gid'] = sm.group(1), sm.group(2), sm.group(3)
-      tm = re.search(r'stop program '+q+'([^'+q+']+)'+q, block)
+      tm = re.search(r'stop program\s*=?\s*'+q+'([^'+q+']+)'+q, block)
       if tm: d['stop'] = tm.group(1)
       for dm in re.findall(r'depends on ([^\n]+)', block):
         d['depends'] += [x for x in re.split(r'[\s,]+', dm) if x]
@@ -119,12 +122,18 @@ def monit_services():
 def is_monitrc_managed(svc):
   d = monit_services().get(svc)
   return bool(d and d['start'] and not os.path.exists(os.path.join(JOBS_DIR, d['job'], 'config', 'bpm.yml')))
+def _svc_alive(d):
+  # Processes are found by their pidfile or, for 'matching', by command line.
+  if d['pidfile']: return _pid_alive(d['pidfile'])
+  if d['matching']:
+    try: return subprocess.run(['pgrep', '-f', d['matching']], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except Exception: return False
+  return False
 def monit_status(svc):
   # (status, monitor): 0/1 running, 512/1 not running, 0/0 not monitored.
   if not is_monitrc_managed(svc): return (0, 1)
   if svc not in STARTED: return (0, 0)
-  pidfile = monit_services()[svc]['pidfile']
-  return (0, 1) if pidfile and _pid_alive(pidfile) else (512, 1)
+  return (0, 1) if _svc_alive(monit_services()[svc]) else (512, 1)
 def _ids(uid, gid):
   import pwd, grp
   try: u = pwd.getpwnam(uid).pw_uid
@@ -159,7 +168,7 @@ def start_monitrc_svc(svc, log):
   import threading, time
   d = monit_services()[svc]
   # Like monit, don't start a service again that is running or starting.
-  if start_in_progress(svc) or (d['pidfile'] and _pid_alive(d['pidfile'])):
+  if start_in_progress(svc) or _svc_alive(d):
     STARTED.add(svc); return None
   STARTED.add(svc); STARTED_AT[svc] = time.time(); RESTARTS[svc] = 0
   gen = GEN[svc] = GEN.get(svc, 0) + 1; PENDING[svc] = gen

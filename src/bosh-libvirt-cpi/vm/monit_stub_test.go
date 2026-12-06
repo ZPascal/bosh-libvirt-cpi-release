@@ -114,6 +114,42 @@ print(sorted(s))
 		Expect(lines[2]).To(Equal("['nats', 'pg_janitor', 'postgres']"))
 	})
 
+	It("parses the optional '=', 'with' and 'and' monit syntax", func() {
+		Expect(os.WriteFile(filepath.Join(filepath.Dir(jobGlob), "0002_redis.monitrc"), []byte(`check process redis
+  pidfile "/var/vcap/sys/run/redis/redis.pid"
+  start program = "/var/vcap/jobs/redis/bin/ctl start" as uid vcap gid vcap
+  stop program = "/var/vcap/jobs/redis/bin/ctl stop"
+  group vcap
+`), 0644)).To(Succeed())
+		Expect(runPy(`
+d = monit_services()['redis']
+print(d['pidfile'], d['start'], d['stop'], d['uid'], d['gid'])
+`)).To(Equal("/var/vcap/sys/run/redis/redis.pid /var/vcap/jobs/redis/bin/ctl start /var/vcap/jobs/redis/bin/ctl stop vcap vcap"))
+	})
+
+	It("reports a 'matching' service by its command line", func() {
+		pattern := "monit-stub-test-" + filepath.Base(tmp)
+		Expect(os.WriteFile(filepath.Join(filepath.Dir(jobGlob), "0002_worker.monitrc"), []byte(`check process worker
+  matching "`+pattern+`"
+  start program "/bin/true"
+  group vcap
+`), 0644)).To(Succeed())
+		// The pattern is read from the monitrc, never spelled out in this
+		// script's own command line (pgrep -f would find the script itself).
+		out := runPy(`
+import subprocess
+pat = monit_services()['worker']['matching']
+print(pat)
+STARTED.add('worker')
+print(monit_status('worker'))
+p = subprocess.Popen(['sh', '-c', 'sleep 5; :', pat], start_new_session=True)  # pat is $0
+import os, signal, time; time.sleep(0.2)
+print(monit_status('worker'))
+os.killpg(p.pid, signal.SIGKILL)
+`)
+		Expect(strings.Split(out, "\n")).To(Equal([]string{pattern, "(512, 1)", "(0, 1)"}))
+	})
+
 	It("treats only jobs without bpm.yml as monitrc-managed", func() {
 		Expect(runPy(`print(is_monitrc_managed('postgres'), is_monitrc_managed('nats'), is_monitrc_managed('unknown'))`)).
 			To(Equal("True False False"))
