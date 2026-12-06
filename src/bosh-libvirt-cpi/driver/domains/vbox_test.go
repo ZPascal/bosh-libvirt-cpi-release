@@ -48,6 +48,22 @@ var _ = Describe("VBoxDomainBuilder", func() {
 			Expect(xml).To(ContainSubstring("network='bosh'"))
 		})
 
+		It("sets the interface MAC address when MAC is set", func() {
+			result, err := builder.BuildDomain("vm-vbox-mac", driver.VMDomainProps{CPUs: 1, MemoryMB: 512, MAC: "52:54:00:ab:cd:12"},
+				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk"})
+			Expect(err).To(BeNil())
+			Expect(result).To(ContainSubstring("<mac address='52:54:00:ab:cd:12'/>"))
+			var v interface{}
+			Expect(xml.NewDecoder(strings.NewReader(result)).Decode(&v)).To(Succeed())
+		})
+
+		It("omits the MAC element when MAC is empty", func() {
+			result, err := builder.BuildDomain("vm-vbox-nomac", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
+				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk"})
+			Expect(err).To(BeNil())
+			Expect(result).ToNot(ContainSubstring("<mac "))
+		})
+
 		It("does not use vboxsf driver", func() {
 			xml, err := builder.BuildDomain("vm-vbox-drv", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
 				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk"})

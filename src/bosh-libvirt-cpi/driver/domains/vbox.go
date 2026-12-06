@@ -17,6 +17,10 @@ func (b VBoxDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
 	if network == "" {
 		network = "default"
 	}
+	macElem := ""
+	if props.MAC != "" {
+		macElem = fmt.Sprintf("\n      <mac address='%s'/>", xmlEscape(props.MAC))
+	}
 	configDiskXML := ""
 	if disks.ConfigDisk != "" {
 		configDiskXML = fmt.Sprintf(`
@@ -40,11 +44,11 @@ func (b VBoxDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
       <source file='%s'/>
       <target dev='sdb' bus='ide'/>
     </disk>%s
-    <interface type='network'>
+    <interface type='network'>%s
       <source network='%s'/>
     </interface>
   </devices>
-</domain>`, xmlEscape(id), props.MemoryMB*1024, props.CPUs, xmlEscape(disks.RootDisk), xmlEscape(disks.EphemeralDisk), configDiskXML, xmlEscape(network))
+</domain>`, xmlEscape(id), props.MemoryMB*1024, props.CPUs, xmlEscape(disks.RootDisk), xmlEscape(disks.EphemeralDisk), configDiskXML, macElem, xmlEscape(network))
 	return xml, nil
 }
 
