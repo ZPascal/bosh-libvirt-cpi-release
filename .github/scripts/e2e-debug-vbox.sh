@@ -11,18 +11,18 @@ case "$PHASE" in
   wait)
     echo "=== network diagnostics ==="
     ip route show || true
-    sudo arp -n | grep "192.168.1" || true
+    sudo arp -n | grep -F "192.168.1." || true
     ping -c3 -W2 ${DIRECTOR_IP} 2>&1 || true
     curl -svk --max-time 10 https://${DIRECTOR_IP}:25555/info 2>&1 | tail -20 || true
     echo "=== bosh create-env log (last 80 lines) ===" && tail -80 /tmp/bosh-create-env.log || true
-    echo "=== VBox domain list ===" && virsh -c vbox:///session list --all 2>/dev/null || true
+    echo "=== VBox domain list ===" && sudo virsh -c vbox:///session list --all 2>/dev/null || true
     echo "=== env.iso present? ===" && find ${STORE_DIR}/vms -name 'env.iso' 2>/dev/null | head -5 || true
-    echo "=== env.iso size ===" && find ${STORE_DIR}/vms -name 'env.iso' 2>/dev/null | head -1 | xargs ls -lh 2>/dev/null || true
+    echo "=== env.iso size ===" && find ${STORE_DIR}/vms -name 'env.iso' 2>/dev/null | head -1 | xargs -r ls -lh 2>/dev/null || true
     echo "=== VM store dirs ===" && ls -la ${STORE_DIR}/vms/ 2>/dev/null | head -20 || true
     ;;
 
   worker)
-    echo "=== VBox domain list ===" && virsh -c vbox:///session list --all 2>/dev/null || true
+    echo "=== VBox domain list ===" && sudo virsh -c vbox:///session list --all 2>/dev/null || true
     echo "=== bosh create-env log (last 50 lines) ===" && tail -50 /tmp/bosh-create-env.log || true
     ;;
 
@@ -43,23 +43,23 @@ case "$PHASE" in
       echo "--- test virsh vbox connection ---"
       virsh -c vbox:///session list --all 2>&1 | head -10 || true
       ' 2>&1 || echo "(SSH into director VM failed)"
-    echo "=== VBox domain list ===" && virsh -c vbox:///session list --all 2>/dev/null || true
+    echo "=== VBox domain list ===" && sudo virsh -c vbox:///session list --all 2>/dev/null || true
     ;;
 
   deploy)
     echo "=== bosh deploy failed - dumping last task log ==="
     TASK_ID=$(bosh -e ${BOSH_ENV_ALIAS} tasks --client admin --client-secret admin-password --recent=1 --json 2>/dev/null | python3 -c "import sys,json; t=json.load(sys.stdin).get('Tables',[{}])[0].get('Rows',[]); print(t[0].get('id','')) if t else ''" 2>/dev/null || echo "")
     [ -n "$TASK_ID" ] && bosh -e ${BOSH_ENV_ALIAS} task "$TASK_ID" --client admin --client-secret admin-password 2>/dev/null | tail -100 || true
-    echo "=== VBox domain list ===" && virsh -c vbox:///session list --all 2>/dev/null || true
+    echo "=== VBox domain list ===" && sudo virsh -c vbox:///session list --all 2>/dev/null || true
     echo "=== VM store dirs ===" && ls -la ${STORE_DIR}/vms/ 2>/dev/null | head -20 || true
-    echo "=== env.iso files ===" && find ${STORE_DIR}/vms -name 'env.iso' 2>/dev/null | xargs ls -lh 2>/dev/null || true
+    echo "=== env.iso files ===" && find ${STORE_DIR}/vms -name 'env.iso' 2>/dev/null | xargs -r ls -lh 2>/dev/null || true
     echo "=== bosh vms (all deployments) ===" && \
       bosh -e ${BOSH_ENV_ALIAS} vms --client admin --client-secret admin-password 2>/dev/null || echo "(bosh vms failed)"
     ;;
 
   verify)
     echo "=== bosh deploy verify failed - diagnostics ==="
-    echo "=== VBox domain list ===" && virsh -c vbox:///session list --all 2>/dev/null || true
+    echo "=== VBox domain list ===" && sudo virsh -c vbox:///session list --all 2>/dev/null || true
     echo "=== NATS port 4222 reachable? ===" && \
       (nc -z ${DIRECTOR_IP} 4222 2>/dev/null && echo "REACHABLE" || echo "NOT REACHABLE")
     ;;
