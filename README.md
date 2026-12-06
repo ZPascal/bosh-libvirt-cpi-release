@@ -109,7 +109,7 @@ For remote libvirt hosts add `Host`, `Username`, `PrivateKey`, and `HostKey` fie
 
 Tests run on every push and PR to `main`. The pipeline is defined in `.github/workflows/tests.yml` and calls two reusable workflows:
 
-**E2E (`e2e.yml`)** — spins up a real BOSH director on the CI runner, deploys a smoke test, and tears everything down. Runs for QEMU, LXC, and VBox backends in parallel. Everything runs in a single job: the director VM lives inside the runner's libvirt bridge network and is unreachable from any other runner, so setup, tests, and teardown must share one machine.
+**E2E (`e2e.yml`)** — spins up a real BOSH director on the CI runner, deploys a smoke test, and tears everything down. The `tests.yml` matrix runs QEMU and LXC in parallel; `backend: vbox` is accepted but needs a self-hosted runner with VirtualBox installed (GitHub-hosted runners cannot build the VirtualBox kernel modules). Everything runs in a single job: the director VM lives inside the runner's libvirt bridge network and is unreachable from any other runner, so setup, tests, and teardown must share one machine.
 
 ```yaml
 jobs:

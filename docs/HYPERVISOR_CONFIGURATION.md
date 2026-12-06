@@ -118,16 +118,23 @@ sudo apt-get install virtualbox libvirt-daemon-driver-vbox
 sudo systemctl restart libvirtd
 ```
 
-**Configuration:**
+**Configuration** (`cpi.json`, unmarshalled into `cpi.FactoryOpts`; the BOSH job
+properties are `backend_uri` and `store_dir`). Use an absolute `StoreDir`: disk
+and config-drive paths are written into the domain XML, where `~` is not expanded.
 ```json
 {
-  "hypervisor": "vbox",
-  "uri": "vbox:///session",
-  "bin_path": "virsh",
-  "store_dir": "/var/vcap/store/libvirt-vbox",
-  "storage_controller": "IDE",
-  "auto_enable_networks": true,
-  "agent": { ... }
+  "BackendURI": "vbox:///session",
+  "StoreDir": "/home/user/.bosh_libvirt_cpi",
+  "Agent": {
+    "mbus": "https://mbus:mbus-password@0.0.0.0:6868",
+    "ntp": ["0.pool.ntp.org", "1.pool.ntp.org"],
+    "blobstore": {
+      "provider": "local",
+      "options": {
+        "blobstore_path": "/var/vcap/micro_bosh/data/cache"
+      }
+    }
+  }
 }
 ```
 
