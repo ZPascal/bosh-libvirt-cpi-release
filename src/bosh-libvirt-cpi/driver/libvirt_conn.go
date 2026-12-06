@@ -33,10 +33,14 @@ func NewReconnectableLibvirtConn(conn *libvirt.Connect, uri string) *LibvirtConn
 	return &LibvirtConnImpl{conn: conn, uri: uri}
 }
 
+// ErrNoReconnectURI is returned by Reconnect when the connection was created
+// without a URI (NewLibvirtConnImpl) and so cannot be re-opened.
+var ErrNoReconnectURI = errors.New("cannot reconnect: no URI recorded")
+
 // Reconnect opens a fresh connection to the original URI.
 func (c *LibvirtConnImpl) Reconnect() error {
 	if c.uri == "" {
-		return errors.New("cannot reconnect: no URI recorded")
+		return ErrNoReconnectURI
 	}
 	conn, err := libvirt.NewConnect(c.uri)
 	if err != nil {

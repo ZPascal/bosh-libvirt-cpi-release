@@ -110,15 +110,21 @@ func isConnectionLost(err error) bool {
 // and runs it again. Only use it for idempotent operations.
 func (d LibvirtDriver) withReconnect(what string, op func() error) error {
 	err := op()
+	var rerr error
 	for attempt := 1; attempt <= d.reconnectAttempts && err != nil && isConnectionLost(err); attempt++ {
 		d.logger.Warn(d.logTag, "Connection lost during %s, reconnecting (attempt %d): %s", what, attempt, err)
 		time.Sleep(time.Duration(attempt) * d.reconnectDelay)
-		if rerr := d.conn.Reconnect(); rerr != nil {
+		if rerr = d.conn.Reconnect(); rerr != nil {
 			d.logger.Warn(d.logTag, "Reconnect failed: %s", rerr)
-			err = fmt.Errorf("%w (reconnect failed: %s)", err, rerr)
+			if errors.Is(rerr, ErrNoReconnectURI) {
+				break
+			}
 			continue
 		}
 		err = op()
+	}
+	if err != nil && rerr != nil {
+		return fmt.Errorf("%w (reconnect failed: %s)", err, rerr)
 	}
 	return err
 }

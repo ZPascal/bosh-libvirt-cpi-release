@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"errors"
+	"strings"
 
 	. "github.com/onsi/ginkgo"
 	. "github.com/onsi/gomega"
@@ -108,6 +109,20 @@ var _ = Describe("LibvirtDriver", func() {
 				conn.LookupDomainByNameErr = connLost
 				conn.ReconnectErr = errors.New("still down")
 				Expect(d.DestroyDomain("vm-1")).To(MatchError(ContainSubstring("still down")))
+			})
+
+			It("reports the reconnect error only once", func() {
+				conn.LookupDomainByNameErr = connLost
+				conn.ReconnectErr = errors.New("still down")
+				err := d.DestroyDomain("vm-1")
+				Expect(strings.Count(err.Error(), "reconnect failed")).To(Equal(1))
+			})
+
+			It("stops retrying when the connection cannot be re-opened", func() {
+				conn.LookupDomainByNameErr = connLost
+				conn.ReconnectErr = driver.ErrNoReconnectURI
+				Expect(d.DestroyDomain("vm-1")).To(HaveOccurred())
+				Expect(conn.ReconnectCalls).To(Equal(1))
 			})
 
 			It("does not reconnect for unrelated libvirt errors", func() {
