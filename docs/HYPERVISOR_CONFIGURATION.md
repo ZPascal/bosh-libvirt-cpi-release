@@ -206,7 +206,7 @@ the libvirt host, the CPI falls back to a raw image and attaches it as raw.
 | Backend | Persistent disks |
 |---------|------------------|
 | QEMU/KVM, direct kernel boot (`qemu:///system?kernel=1`) | Supported |
-| QEMU/KVM, disk boot (`qemu:///system`) | Supported only with stemcells whose agent resolves virtio disks itself (e.g. OpenStack stemcells) |
+| QEMU/KVM, disk boot (`qemu:///system`) | Not supported (use kernel boot) |
 | LXC | Not supported |
 
 On QEMU, `attach_disk` hot-plugs the disk image into the running VM as a
@@ -218,8 +218,9 @@ and mounts it at `/var/vcap/store`.
   root filesystem (no bind mounts, `DevicePathResolutionType: virtio`, disk-ID
   transform to `virtio-<serial>`), so warden-boshlite stemcells work.
 - **Disk boot:** the stemcell image is used as-is, so its own agent
-  configuration applies. warden-boshlite stemcells bind-mount persistent disks
-  and do not work here; use kernel boot for them.
+  configuration applies. The CPI only accepts warden-tar stemcells, whose agent
+  bind-mounts persistent disks from a host path, so `attach_disk` succeeds but
+  the agent cannot mount the disk; use kernel boot.
 - Kernel-boot guests run no udev, so the agent finds the disk by the
   `/dev/vdX` path in the CPI's hint. After a guest reboot, a disk can come back
   under a different name if earlier targets were freed (e.g. after a disk
