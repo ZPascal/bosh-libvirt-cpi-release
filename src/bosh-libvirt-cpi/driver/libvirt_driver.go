@@ -68,8 +68,21 @@ func (d LibvirtDriver) StartDomain(id string) error {
 func (d LibvirtDriver) ShutdownDomain(id string) error {
 	d.logger.Debug(d.logTag, "Shutting down domain '%s'", id)
 	return d.withReconnect("shutdown of '"+id+"'", func() error {
-		return d.withDomain(id, func(dom *libvirt.Domain) error { return dom.Shutdown() })
+		return d.withDomain(id, func(dom *libvirt.Domain) error {
+			// A retried Shutdown can reach a domain the lost call already
+			// stopped; "domain is not running" means the job is done.
+			if err := dom.Shutdown(); err != nil && !isNotRunning(err) {
+				return err
+			}
+			return nil
+		})
 	})
+}
+
+// isNotRunning reports whether err is libvirt's "domain is not running".
+func isNotRunning(err error) bool {
+	var lverr libvirt.Error
+	return errors.As(err, &lverr) && lverr.Code == libvirt.ERR_OPERATION_INVALID
 }
 
 // isConnectionLost reports whether err means the RPC connection to libvirtd
@@ -124,9 +137,7 @@ func (d LibvirtDriver) destroyDomain(id string) error {
 	d.logger.Debug(d.logTag, "Destroying domain '%s'", id)
 	return d.withDomain(id, func(dom *libvirt.Domain) error {
 		if err := dom.Destroy(); err != nil {
-			lverr, ok := err.(libvirt.Error)
-			isNotRunning := ok && lverr.Code == libvirt.ERR_OPERATION_INVALID
-			if !errors.Is(err, libvirt.ERR_NO_DOMAIN) && !isNotRunning {
+			if !errors.Is(err, libvirt.ERR_NO_DOMAIN) && !isNotRunning(err) {
 				return err
 			}
 		}
