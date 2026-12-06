@@ -106,5 +106,7 @@ jobs:
         if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
           gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
         else
-          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
+          # Tags like v1.3.0-rc1 must not become `latest` for cpi_version consumers.
+          PRERELEASE=(); case "$TAG" in *-*) PRERELEASE=(--prerelease);; esac
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes "${PRERELEASE[@]}"
         fi
