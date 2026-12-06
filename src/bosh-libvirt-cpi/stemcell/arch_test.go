@@ -64,9 +64,22 @@ var _ = Describe("stemcell architecture", func() {
 
 		It("treats stemcells imported before this change (no file) as x86_64", func() {
 			runner.GetErr = errors.New("no such file")
+			runner.ExecuteFunc = func(path string, args ...string) (string, int, error) {
+				Expect(append([]string{path}, args...)).To(Equal([]string{"test", "-e", "/store/stemcells/sc-old/architecture"}))
+				return "", 1, errors.New("exit 1")
+			}
 			found, err := factory.Find(apiv1.NewStemcellCID("sc-old"))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(found.Architecture()).To(Equal("x86_64"))
+		})
+
+		It("fails instead of guessing x86_64 when the recorded architecture can't be read", func() {
+			runner.GetErr = errors.New("ssh: session failed")
+			runner.ExecuteErr = errors.New("ssh: session failed")
+			found, err := factory.Find(apiv1.NewStemcellCID("sc-new"))
+			Expect(err).ToNot(HaveOccurred())
+			_, err = found.Architecture()
+			Expect(err).To(MatchError(ContainSubstring("Reading stemcell architecture")))
 		})
 	})
 })

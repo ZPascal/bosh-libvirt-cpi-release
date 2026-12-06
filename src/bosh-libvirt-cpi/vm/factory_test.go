@@ -310,6 +310,13 @@ var _ = Describe("vm.Factory", func() {
 				Expect(err).To(MatchError(ContainSubstring("host architecture")))
 				Expect(drv.DefineDomainXML).To(BeEmpty())
 			})
+
+			It("fails and cleans up when the stemcell architecture can't be read", func() {
+				stemcell.ArchitectureErr = errors.New("ssh: session failed")
+				err := createVM()
+				Expect(err).To(MatchError(ContainSubstring("stemcell architecture")))
+				Expect(drv.DefineDomainXML).To(BeEmpty())
+			})
 		})
 
 		Describe("guest config for hot-plugged persistent disks", func() {

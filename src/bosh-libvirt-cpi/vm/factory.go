@@ -285,6 +285,11 @@ func (f Factory) Create(
 		f.cleanUpPartialCreate(vm)
 		return nil, bosherr.WrapError(err, "Reading libvirt host architecture")
 	}
+	arch, err := stemcell.Architecture()
+	if err != nil {
+		f.cleanUpPartialCreate(vm)
+		return nil, bosherr.WrapError(err, "Reading stemcell architecture")
+	}
 
 	domainProps := driver.VMDomainProps{
 		CPUs:     vmProps.CPUs,
@@ -292,7 +297,7 @@ func (f Factory) Create(
 		Network:  f.opts.Network,
 		MAC:      vmMAC,
 		Kernel:   vmProps.Kernel,
-		Arch:     stemcell.Architecture(),
+		Arch:     arch,
 		HostArch: hostArch,
 	}
 

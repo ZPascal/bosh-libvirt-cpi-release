@@ -46,13 +46,18 @@ func (s StemcellImpl) ImagePath() string {
 const architectureFile = "architecture"
 
 // Architecture returns the recorded guest architecture; stemcells imported
-// before it was recorded are x86_64.
-func (s StemcellImpl) Architecture() string {
-	b, err := s.runner.Get(filepath.Join(s.path, architectureFile))
+// before it was recorded (no file) are x86_64. Any other read failure is an
+// error, so a flaky runner can't turn an aarch64 stemcell into x86_64.
+func (s StemcellImpl) Architecture() (string, error) {
+	path := filepath.Join(s.path, architectureFile)
+	b, err := s.runner.Get(path)
 	if err != nil {
-		return ArchX86_64
+		if _, status, testErr := s.runner.Execute("test", "-e", path); testErr != nil && status == 1 {
+			return ArchX86_64, nil
+		}
+		return "", bosherr.WrapErrorf(err, "Reading stemcell architecture")
 	}
-	return NormalizeArch(string(b))
+	return NormalizeArch(string(b)), nil
 }
 
 func (s StemcellImpl) Prepare() error {

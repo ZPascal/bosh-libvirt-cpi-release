@@ -26,7 +26,7 @@ type Stemcell interface {
 
 	ImagePath() string
 	// Architecture is the guest architecture ("x86_64" or "aarch64").
-	Architecture() string
+	Architecture() (string, error)
 
 	Exists() (bool, error)
 	Delete() error
