@@ -912,6 +912,12 @@ func (f Factory) provisionVBoxConfigDrive(
 		return driver.DomainDiskPaths{}, bosherr.WrapError(err, "Marshalling agent env for VBox config drive")
 	}
 	agentEnvBytes := f.injectMbusCert(addBlobstoreToEnv(envBytes))
+	// Persist the augmented env as env.json too: reconfigureAgent (run by
+	// AttachEphemeralDisk right after this and on every later disk change)
+	// rebuilds env.iso from env.json and must not drop the injected keys.
+	if err := vm.store.Put("env.json", agentEnvBytes); err != nil {
+		return driver.DomainDiskPaths{}, bosherr.WrapError(err, "Writing env.json to VM store")
+	}
 	isoBytes, err := ISO9660{FileName: "ENV", Contents: agentEnvBytes}.Bytes()
 	if err != nil {
 		return driver.DomainDiskPaths{}, bosherr.WrapError(err, "Building ISO9660 config drive")

@@ -253,7 +253,9 @@ var _ = Describe("vm.Factory", func() {
 			Expect(runner.PutContents[isoPath]).ToNot(BeEmpty())
 		})
 
-		It("sets ConfigDisk to the env.iso store path", func() {
+		It("keeps the injected blobstore and mbus cert in the final env.iso", func() {
+			// Create rewrites env.iso via AttachEphemeralDisk after the config
+			// drive is built; the injected keys must survive that rewrite.
 			_, err := factory.Create(
 				apiv1.NewAgentID("agent-1"),
 				stemcell,
@@ -263,8 +265,13 @@ var _ = Describe("vm.Factory", func() {
 			)
 			Expect(err).ToNot(HaveOccurred())
 
-			expectedIsoPath := filepath.Join(tmpDir, "vms", "vm-uuid-vm-1", "env.iso")
-			Expect(vboxBuilder.LastBuildDomainDisks.ConfigDisk).To(Equal(expectedIsoPath))
+			vmDir := filepath.Join(tmpDir, "vms", "vm-uuid-vm-1")
+			for _, name := range []string{"env.json", "env.iso"} {
+				contents := string(runner.PutContents[filepath.Join(vmDir, name)])
+				Expect(contents).To(ContainSubstring(`"blobstore"`), name)
+				Expect(contents).To(ContainSubstring(`"blobstore_path"`), name)
+				Expect(contents).To(ContainSubstring(`"cert"`), name)
+			}
 		})
 
 		It("sets RootDisk and EphemeralDisk from stemcell and ephemeral disk", func() {
