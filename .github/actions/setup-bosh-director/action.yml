@@ -33,12 +33,17 @@ inputs:
 runs:
   using: composite
   steps:
+  # Inputs reach the shell through env, not ${{ }} expansion, so a caller
+  # forwarding untrusted values cannot inject commands. Later steps may expand
+  # inputs.backend directly: this step has already limited it to qemu|lxc.
   - name: Validate backend input
     shell: bash
+    env:
+      BACKEND: ${{ inputs.backend }}
     run: |
-      case "${{ inputs.backend }}" in
-        qemu|lxc) echo "backend=${{ inputs.backend }}";;
-        *) echo "ERROR: unsupported backend '${{ inputs.backend }}' (expected qemu or lxc)"; exit 1;;
+      case "$BACKEND" in
+        qemu|lxc) echo "backend=$BACKEND";;
+        *) echo "ERROR: unsupported backend '$BACKEND' (expected qemu or lxc)"; exit 1;;
       esac
 
   - name: Use CPI binary from GitHub release
@@ -171,8 +176,9 @@ runs:
 
   - name: Install BOSH CLI
     shell: bash
+    env:
+      VER: ${{ inputs.bosh_cli_version }}
     run: |
-      VER=${{ inputs.bosh_cli_version }}
       curl -fsSL "https://github.com/cloudfoundry/bosh-cli/releases/download/${VER}/bosh-cli-${VER#v}-linux-amd64" \
         -o /usr/local/bin/bosh
       chmod +x /usr/local/bin/bosh
