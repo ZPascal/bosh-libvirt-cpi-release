@@ -10,6 +10,7 @@ set -euo pipefail
 
 out=${1:?usage: $0 <out-dir>}
 mkdir -p "$out"
+out=$(cd "$out" && pwd)
 cd "$out"
 
 fetch_verified() { # <base-url> <file> <local-name>
@@ -24,7 +25,7 @@ kernel_base=https://cloud-images.ubuntu.com/noble/current/unpacked
 fetch_verified "$kernel_base" noble-server-cloudimg-arm64-vmlinuz-generic vmlinuz
 
 base_url=https://cdimage.ubuntu.com/ubuntu-base/releases/noble/release
-base_tar=$(curl -fsSL "$base_url/" | grep -oE 'ubuntu-base-24\.04(\.[0-9]+)?-base-arm64\.tar\.gz' | sort -uV | tail -1)
+base_tar=$(curl -fsSL "$base_url/" | grep -oE 'ubuntu-base-24\.04(\.[0-9]+)?-base-arm64\.tar\.gz' | sort -uV | tail -1 || true)
 [ -n "$base_tar" ] || { echo "ubuntu-base arm64 tarball not found" >&2; exit 1; }
 fetch_verified "$base_url" "$base_tar" ubuntu-base.tar.gz
 
