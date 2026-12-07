@@ -80,7 +80,7 @@ func NewFactory(
 	}
 }
 
-func (f Factory) ImportFromPath(imagePath string) (Stemcell, error) {
+func (f Factory) ImportFromPath(imagePath, arch string) (Stemcell, error) {
 	id, err := f.uuidGen.Generate()
 	if err != nil {
 		return nil, bosherr.WrapError(err, "Generating stemcell id")
@@ -97,7 +97,14 @@ func (f Factory) ImportFromPath(imagePath string) (Stemcell, error) {
 
 	stemcell := f.newStemcell(apiv1.NewStemcellCID(id))
 
-	err = stemcell.Prepare()
+	arch = NormalizeArch(arch)
+	err = f.runner.Put(filepath.Join(stemcellPath, architectureFile), []byte(arch))
+	if err != nil {
+		f.cleanUpPartialImport(stemcell)
+		return nil, bosherr.WrapErrorf(err, "Recording stemcell architecture")
+	}
+
+	err = stemcell.Prepare(arch)
 	if err != nil {
 		f.cleanUpPartialImport(stemcell)
 		return nil, bosherr.WrapErrorf(err, "Preparing stemcell")
@@ -268,6 +275,9 @@ func (f Factory) cleanUpPartialImport(stemcell StemcellImpl) {
 	}
 }
 
+// maxStemcellBytes caps the size of a decompressed stemcell image.
+const maxStemcellBytes = 10 << 30
+
 // decompressOrCopy writes src to dst, decompressing gzip if detected.
 func decompressOrCopy(src, dst string) error {
 	in, err := os.Open(src)
@@ -293,12 +303,25 @@ func decompressOrCopy(src, dst string) error {
 		if _, err = in.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		_, err = io.Copy(out, in)
+		err = copyLimited(out, in, maxStemcellBytes)
 		return err
 	}
 	defer gr.Close() //nolint:errcheck
-	_, err = io.Copy(out, gr)
+	err = copyLimited(out, gr, maxStemcellBytes)
 	return err
+}
+
+// copyLimited copies src to dst and fails if src holds more than limit bytes,
+// instead of silently truncating the image the way io.LimitReader alone would.
+func copyLimited(dst io.Writer, src io.Reader, limit int64) error {
+	n, err := io.Copy(dst, io.LimitReader(src, limit+1)) // #nosec G110 — limited to limit+1 bytes
+	if err != nil {
+		return err
+	}
+	if n > limit {
+		return fmt.Errorf("stemcell image exceeds the %d byte limit", limit)
+	}
+	return nil
 }
 
 // isSSHRunner reports whether r routes commands to a remote host over SSH.

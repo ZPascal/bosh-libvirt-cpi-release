@@ -61,14 +61,14 @@ var _ = Describe("LXCDomainBuilder", func() {
 
 	Describe("BuildStemcellDomain", func() {
 		It("contains stemcell name and image path", func() {
-			xml, err := builder.BuildStemcellDomain("sc-lxc-1", "/image.dir")
+			xml, err := builder.BuildStemcellDomain("sc-lxc-1", "/image.dir", "x86_64", "x86_64")
 			Expect(err).To(BeNil())
 			Expect(xml).To(ContainSubstring("sc-lxc-1"))
 			Expect(xml).To(ContainSubstring("/image.dir"))
 		})
 
 		It("uses lxc domain type", func() {
-			xml, err := builder.BuildStemcellDomain("sc-lxc-2", "/img.dir")
+			xml, err := builder.BuildStemcellDomain("sc-lxc-2", "/img.dir", "x86_64", "x86_64")
 			Expect(err).To(BeNil())
 			Expect(xml).To(ContainSubstring("type='lxc'"))
 		})

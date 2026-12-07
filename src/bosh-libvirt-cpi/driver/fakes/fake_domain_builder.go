@@ -6,9 +6,12 @@ type FakeDomainBuilder struct {
 	BuildDomainXML   string
 	BuildDomainErr   error
 	BuildDomainDisks driver.DomainDiskPaths // disks of the last BuildDomain call
+	BuildDomainProps driver.VMDomainProps   // props of the last BuildDomain call
 
 	BuildStemcellDomainXML string
 	BuildStemcellDomainErr error
+	// BuildStemcellDomainArchs is arch, hostArch of the last call.
+	BuildStemcellDomainArchs []string
 
 	DiskImageFormatResult string
 
@@ -21,10 +24,12 @@ var _ driver.DomainBuilder = &FakeDomainBuilder{}
 
 func (b *FakeDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, disks driver.DomainDiskPaths) (string, error) {
 	b.BuildDomainDisks = disks
+	b.BuildDomainProps = props
 	return b.BuildDomainXML, b.BuildDomainErr
 }
 
-func (b *FakeDomainBuilder) BuildStemcellDomain(id string, imagePath string) (string, error) {
+func (b *FakeDomainBuilder) BuildStemcellDomain(id, imagePath, arch, hostArch string) (string, error) {
+	b.BuildStemcellDomainArchs = []string{arch, hostArch}
 	return b.BuildStemcellDomainXML, b.BuildStemcellDomainErr
 }
 

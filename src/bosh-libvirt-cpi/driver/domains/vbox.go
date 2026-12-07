@@ -13,6 +13,9 @@ type VBoxDomainBuilder struct{}
 func (b VBoxDomainBuilder) DiskImageFormat() string { return "vmdk" }
 
 func (b VBoxDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, disks driver.DomainDiskPaths) (string, error) {
+	if err := nativeArchOnly("VirtualBox", props); err != nil {
+		return "", err
+	}
 	network := props.Network
 	if network == "" {
 		network = "default"
@@ -39,7 +42,7 @@ func (b VBoxDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
 	return xml, nil
 }
 
-func (b VBoxDomainBuilder) BuildStemcellDomain(id string, imagePath string) (string, error) {
+func (b VBoxDomainBuilder) BuildStemcellDomain(id, imagePath, _, _ string) (string, error) {
 	xml := fmt.Sprintf(`<domain type='vbox'>
   <name>%s</name>
   <memory unit='KiB'>524288</memory>

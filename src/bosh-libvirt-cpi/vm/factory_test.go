@@ -216,6 +216,26 @@ var _ = Describe("vm.Factory", func() {
 		})
 	})
 
+	Describe("Create (LXC dir branch)", func() {
+		BeforeEach(func() {
+			builder.DiskImageFormatResult = "dir"
+			stemcell.ImagePathResult = filepath.Join(tmpDir, "stemcells", "sc-1")
+		})
+
+		It("gives the agent no ephemeral disk, not the host image path", func() {
+			// An LXC guest has no ephemeral block device, and the image path on
+			// the host doesn't exist inside it. An agent with virtio resolution
+			// looks that path up at bootstrap: v2.824.0 waits 30s, newer agents
+			// wait 60s and then abort bootstrap. An empty hint means "no
+			// ephemeral disk", so /var/vcap/data stays on the rootfs.
+			_, err := factory.Create(apiv1.NewAgentID("agent-1"), stemcell, cloudProps, apiv1.Networks{}, apiv1.NewVMEnv(nil))
+			Expect(err).ToNot(HaveOccurred())
+			env := string(runner.PutContents[filepath.Join(tmpDir, "vms/vm-uuid-vm-1/rootfs/var/vcap/bosh/warden-cpi-agent-env.json")])
+			Expect(env).To(ContainSubstring(`"ephemeral":""`))
+			Expect(env).ToNot(ContainSubstring(filepath.Join(tmpDir, "disks")))
+		})
+	})
+
 	Describe("Create (ext4 branch)", func() {
 		var ext4Builder *driverfakes.FakeDomainBuilder
 
@@ -260,6 +280,43 @@ var _ = Describe("vm.Factory", func() {
 			)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("Mounting ext4 for VM injection"))
+		})
+
+		Describe("guest architecture", func() {
+			createVM := func() error {
+				stemcellImg := filepath.Join(tmpDir, "stemcell.img")
+				_ = os.WriteFile(stemcellImg, []byte("fake"), 0644)
+				stemcell.ImagePathResult = stemcellImg
+				_, err := factory.Create(apiv1.NewAgentID("agent-1"), stemcell, cloudProps, apiv1.Networks{}, apiv1.NewVMEnv(nil))
+				return err
+			}
+
+			It("builds the domain for the stemcell's architecture on the libvirt host's architecture", func() {
+				stemcell.ArchitectureResult = "aarch64"
+				drv.HostArchResult = "x86_64"
+				Expect(createVM()).To(Succeed())
+				Expect(ext4Builder.BuildDomainProps.Arch).To(Equal("aarch64"))
+				Expect(ext4Builder.BuildDomainProps.HostArch).To(Equal("x86_64"))
+			})
+
+			It("keeps x86_64 stemcells on x86_64", func() {
+				Expect(createVM()).To(Succeed())
+				Expect(ext4Builder.BuildDomainProps.Arch).To(Equal("x86_64"))
+			})
+
+			It("fails and cleans up when the host architecture can't be read", func() {
+				drv.HostArchErr = errors.New("connection lost")
+				err := createVM()
+				Expect(err).To(MatchError(ContainSubstring("host architecture")))
+				Expect(drv.DefineDomainXML).To(BeEmpty())
+			})
+
+			It("fails and cleans up when the stemcell architecture can't be read", func() {
+				stemcell.ArchitectureErr = errors.New("ssh: session failed")
+				err := createVM()
+				Expect(err).To(MatchError(ContainSubstring("stemcell architecture")))
+				Expect(drv.DefineDomainXML).To(BeEmpty())
+			})
 		})
 
 		Describe("guest config for hot-plugged persistent disks", func() {

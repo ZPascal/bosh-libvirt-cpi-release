@@ -42,8 +42,32 @@ func (s StemcellImpl) ImagePath() string {
 	return filepath.Join(s.path, "image."+s.domBuilder.DiskImageFormat())
 }
 
-func (s StemcellImpl) Prepare() error {
-	xml, err := s.domBuilder.BuildStemcellDomain(s.cid.AsString(), s.ImagePath())
+// architectureFile holds the guest architecture recorded at import.
+const architectureFile = "architecture"
+
+// Architecture returns the recorded guest architecture; stemcells imported
+// before it was recorded (no file) are x86_64. Any other read failure is an
+// error, so a flaky runner can't turn an aarch64 stemcell into x86_64.
+func (s StemcellImpl) Architecture() (string, error) {
+	path := filepath.Join(s.path, architectureFile)
+	b, err := s.runner.Get(path)
+	if err != nil {
+		if _, status, testErr := s.runner.Execute("test", "-e", path); testErr != nil && status == 1 {
+			return ArchX86_64, nil
+		}
+		return "", bosherr.WrapErrorf(err, "Reading stemcell architecture")
+	}
+	return NormalizeArch(string(b)), nil
+}
+
+// Prepare defines the stemcell's placeholder domain for guest architecture arch.
+func (s StemcellImpl) Prepare(arch string) error {
+	hostArch, err := s.driver.HostArch()
+	if err != nil {
+		return bosherr.WrapErrorf(err, "Reading libvirt host architecture")
+	}
+
+	xml, err := s.domBuilder.BuildStemcellDomain(s.cid.AsString(), s.ImagePath(), arch, hostArch)
 	if err != nil {
 		return bosherr.WrapErrorf(err, "Building stemcell domain XML")
 	}

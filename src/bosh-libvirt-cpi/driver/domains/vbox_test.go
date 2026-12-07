@@ -77,14 +77,14 @@ var _ = Describe("VBoxDomainBuilder", func() {
 
 	Describe("BuildStemcellDomain", func() {
 		It("contains stemcell name and image path", func() {
-			xml, err := builder.BuildStemcellDomain("sc-123", "/image.vmdk")
+			xml, err := builder.BuildStemcellDomain("sc-123", "/image.vmdk", "x86_64", "x86_64")
 			Expect(err).To(BeNil())
 			Expect(xml).To(ContainSubstring("sc-123"))
 			Expect(xml).To(ContainSubstring("/image.vmdk"))
 		})
 
 		It("uses vbox domain type", func() {
-			xml, err := builder.BuildStemcellDomain("sc-vbox", "/img.vmdk")
+			xml, err := builder.BuildStemcellDomain("sc-vbox", "/img.vmdk", "x86_64", "x86_64")
 			Expect(err).To(BeNil())
 			Expect(xml).To(ContainSubstring("type='vbox'"))
 		})
