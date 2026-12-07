@@ -2,6 +2,7 @@ package stemcell
 
 import (
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -268,15 +269,23 @@ func (f Factory) cleanUpPartialImport(stemcell StemcellImpl) {
 	}
 }
 
+// maxDecompressedImageSize caps the size of a decompressed stemcell image to
+// guard against decompression bombs.
+const maxDecompressedImageSize int64 = 64 << 30 // 64 GiB
+
 // decompressOrCopy writes src to dst, decompressing gzip if detected.
 func decompressOrCopy(src, dst string) error {
+	src = filepath.Clean(src)
+	dst = filepath.Clean(dst)
+
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close() //nolint:errcheck
 
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	// Created owner-only; callers widen permissions explicitly where needed.
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
@@ -297,7 +306,15 @@ func decompressOrCopy(src, dst string) error {
 		return err
 	}
 	defer gr.Close() //nolint:errcheck
-	_, err = io.Copy(out, gr)
+	// Copy at most one byte past the limit so oversized input is detectable.
+	var n int64
+	n, err = io.CopyN(out, gr, maxDecompressedImageSize+1)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	if err == nil && n > maxDecompressedImageSize {
+		err = fmt.Errorf("decompressed image exceeds maximum size of %d bytes", maxDecompressedImageSize)
+	}
 	return err
 }
 
