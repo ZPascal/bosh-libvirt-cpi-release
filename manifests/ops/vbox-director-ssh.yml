@@ -1,0 +1,41 @@
+---
+# Adds SSH credentials for the director-deployed CPI so it can SSH-tunnel
+# back to the host's libvirt socket from inside the director VirtualBox VM.
+#
+# The deployed director's cpi.json is rendered from the libvirt_cpi job spec,
+# whose properties are top-level (backend_uri, host, ...). They are set as
+# job-level properties here: values nested under instance_groups properties
+# libvirt_cpi/... do not match the spec and would leave the deployed CPI on
+# the qemu:///system default. The cpi-inject.json mechanism (inject_* below)
+# only works for the LXC/ext4 backends, which can write into the VM rootfs;
+# a VBox VM boots from a vmdk, so the job properties are what take effect.
+- type: replace
+  path: /instance_groups/name=bosh/jobs/name=libvirt_cpi/properties?/backend_uri
+  value: vbox:///session
+- type: replace
+  path: /instance_groups/name=bosh/jobs/name=libvirt_cpi/properties?/host
+  value: ((libvirt_host))
+- type: replace
+  path: /instance_groups/name=bosh/jobs/name=libvirt_cpi/properties?/username
+  value: ((libvirt_username))
+- type: replace
+  path: /instance_groups/name=bosh/jobs/name=libvirt_cpi/properties?/private_key
+  value: ((libvirt_private_key))
+- type: replace
+  path: /instance_groups/name=bosh/jobs/name=libvirt_cpi/properties?/host_key
+  value: ((libvirt_host_key))
+- type: replace
+  path: /cloud_provider/properties/inject_backend_uri?
+  value: vbox:///session
+- type: replace
+  path: /cloud_provider/properties/inject_host?
+  value: ((libvirt_host))
+- type: replace
+  path: /cloud_provider/properties/inject_username?
+  value: ((libvirt_username))
+- type: replace
+  path: /cloud_provider/properties/inject_private_key?
+  value: ((libvirt_private_key))
+- type: replace
+  path: /cloud_provider/properties/inject_host_key?
+  value: ((libvirt_host_key))
