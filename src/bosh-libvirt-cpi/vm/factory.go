@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"math/big"
 	"net"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"text/template"
@@ -903,14 +902,6 @@ func (f Factory) newVM(cid apiv1.VMCID) VMImpl {
 	store := NewStore(filepath.Join(f.opts.DirPath, cid.AsString()), f.runner)
 	return NewVMImpl(cid, store, f.stemcellAPIVersion, f.driver, f.logger)
 }
-
-// DefaultExecCommand is the real exec implementation. Tests may override ExecCommand.
-var DefaultExecCommand = func(name string, args ...string) ([]byte, error) {
-	return exec.Command(name, args...).CombinedOutput()
-}
-
-// ExecCommand is the package-level exec hook. Override in tests.
-var ExecCommand = DefaultExecCommand
 
 // addBlobstoreToEnv injects a local blobstore config into the agent env JSON.
 // The CPI SDK ForVM factory doesn't include blobstore so the bootstrap agent
