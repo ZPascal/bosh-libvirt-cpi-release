@@ -189,12 +189,20 @@ func (f Factory) Create(
 		return nil, bosherr.WrapError(err, "Creating ephemeral disk")
 	}
 
+	// The agent resolves the ephemeral disk at bootstrap. Kernel-boot guests use
+	// virtio device resolution (see configureAgentForVirtioDisks), so they need
+	// the guest device (vdb in the domain XML), not the image path on the host.
+	ephemeralHint := apiv1.NewDiskHintFromString(ephemeralDisk.ImagePath())
+	if f.domBuilder.DiskImageFormat() == "ext4" {
+		ephemeralHint = apiv1.NewDiskHintFromString("/dev/vdb")
+	}
+
 	// Build initial agent env, persist for later use by the agent.
 	initialAgentEnv := apiv1.NewAgentEnvFactory().ForVM(
 		agentID, vm.ID(), networks, env, f.agentOptions)
 
 	initialAgentEnv.AttachSystemDisk(apiv1.NewDiskHintFromString("0"))
-	initialAgentEnv.AttachEphemeralDisk(apiv1.NewDiskHintFromString(ephemeralDisk.ImagePath()))
+	initialAgentEnv.AttachEphemeralDisk(ephemeralHint)
 
 	// For container/direct-kernel backends, mark networks as preconfigured so
 	// the agent skips interface-name validation (interface is set up by init script).
@@ -205,7 +213,7 @@ func (f Factory) Create(
 		initialAgentEnv = apiv1.NewAgentEnvFactory().ForVM(
 			agentID, vm.ID(), networks, env, f.agentOptions)
 		initialAgentEnv.AttachSystemDisk(apiv1.NewDiskHintFromString("0"))
-		initialAgentEnv.AttachEphemeralDisk(apiv1.NewDiskHintFromString(ephemeralDisk.ImagePath()))
+		initialAgentEnv.AttachEphemeralDisk(ephemeralHint)
 	}
 
 	err = vm.ConfigureAgent(initialAgentEnv)
@@ -236,6 +244,16 @@ func (f Factory) Create(
 		if err != nil {
 			f.cleanUpPartialCreate(vm)
 			return nil, err
+		}
+	}
+
+	// QEMU attaches the ephemeral image with an explicit driver type; disk.Factory
+	// falls back to a raw image when qemu-img is missing on the host.
+	if format := f.domBuilder.DiskImageFormat(); format == "qcow2" || format == "ext4" {
+		if ephFormat, fmtErr := ephemeralDisk.Format(); fmtErr == nil {
+			disks.EphemeralFormat = ephFormat
+		} else {
+			f.logger.Error(f.logTag, "Probing ephemeral disk format, assuming qcow2: %s", fmtErr)
 		}
 	}
 
@@ -716,6 +734,14 @@ func (f Factory) provisionExt4Rootfs(
 	} {
 		_, _, _ = f.runner.Execute("mkdir", "-p", dd)
 	}
+	// /var/vcap/store is a plain rootfs dir until a persistent disk is mounted
+	// over it; give it vcap ownership (uid/gid 1000) as the LXC rootfs does.
+	storeDir := mntDir + "/var/vcap/store"
+	_, _, _ = f.runner.Execute("mkdir", "-p", storeDir)
+	_, _, _ = f.runner.Execute("chown", "1000:1000", storeDir)
+	// The warden stemcell's agent bind-mounts persistent disks from a path the
+	// CPI provides; QEMU hot-plugs them as virtio block devices instead.
+	f.configureAgentForVirtioDisks(mntDir + "/var/vcap/bosh/agent.json")
 	// Inject a 'su' wrapper that runs the command directly as root.
 	// The BOSH postgres pre-start runs 'su - vcap -c "initdb ..."' which
 	// fails in our kernel-boot environment (PAM not configured). By running
@@ -900,7 +926,7 @@ func (f Factory) cleanUpPartialCreate(vm VM) {
 
 func (f Factory) newVM(cid apiv1.VMCID) VMImpl {
 	store := NewStore(filepath.Join(f.opts.DirPath, cid.AsString()), f.runner)
-	return NewVMImpl(cid, store, f.stemcellAPIVersion, f.driver, f.logger)
+	return NewVMImpl(cid, store, f.stemcellAPIVersion, f.driver, f.domBuilder, f.logger)
 }
 
 // addBlobstoreToEnv injects a local blobstore config into the agent env JSON.
@@ -1102,4 +1128,50 @@ func cpiWrapperScript() string {
 // by replacing each ' with '\”.
 func shellEscape(s string) string {
 	return strings.ReplaceAll(s, "'", `'\''`)
+}
+
+// configureAgentForVirtioDisks rewrites the stemcell's agent.json so the agent
+// partitions, formats and mounts hot-plugged persistent disks itself (found via
+// /dev/disk/by-id/*<serial> or the hint's /dev/vdX path) instead of
+// bind-mounting a pre-formatted path. Other settings are kept. A missing or
+// unparsable file is logged and left alone so VM creation still succeeds.
+func (f Factory) configureAgentForVirtioDisks(path string) {
+	data, err := f.runner.Get(path)
+	if err != nil {
+		f.logger.Error(f.logTag, "Reading %s: %s", path, err)
+		return
+	}
+
+	var cfg map[string]interface{}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		f.logger.Error(f.logTag, "Parsing %s: %s", path, err)
+		return
+	}
+
+	platform, _ := cfg["Platform"].(map[string]interface{})
+	if platform == nil {
+		platform = map[string]interface{}{}
+		cfg["Platform"] = platform
+	}
+	linux, _ := platform["Linux"].(map[string]interface{})
+	if linux == nil {
+		linux = map[string]interface{}{}
+		platform["Linux"] = linux
+	}
+	linux["BindMountPersistentDisk"] = false
+	linux["UsePreformattedPersistentDisk"] = false
+	linux["DevicePathResolutionType"] = "virtio"
+	// The agent globs /dev/disk/by-id/<transformed disk CID>; virtio-blk
+	// exposes only the first 20 chars of the serial, as virtio-<serial>.
+	linux["DiskIDTransformPattern"] = "^(.{20}).*$"
+	linux["DiskIDTransformReplacement"] = "virtio-${1}"
+
+	out, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		f.logger.Error(f.logTag, "Marshalling %s: %s", path, err)
+		return
+	}
+	if err := f.runner.Put(path, out); err != nil {
+		f.logger.Error(f.logTag, "Writing %s: %s", path, err)
+	}
 }

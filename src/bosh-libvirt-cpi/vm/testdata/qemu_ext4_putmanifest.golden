@@ -1,7 +1,8 @@
+disks/disk-disk-uuid-1/format bddbfd77c2fbc6cdf3061d9f3d53d9de47343e139277c662463425c078626f4f
 vms/vm-uuid-vm-1/disk-disk-uuid-1-disk-attachment.json <nondeterministic>
 vms/vm-uuid-vm-1/env.iso <nondeterministic>
 vms/vm-uuid-vm-1/env.json <nondeterministic>
-bosh-init 720381d30667f44829f314b4bea07c5ec3708bb07801e714ab45531eb2712af1
+bosh-init 6f78177b949ab6501965ea4432c2f0e3c53e247784ae7e7345bd92486f136df4
 etc/pam.d/runuser a07b7269408ae5467ccb94c92f0967a9fb4a87d32b9dee4ae54aee55ff3bd798
 etc/pam.d/su a07b7269408ae5467ccb94c92f0967a9fb4a87d32b9dee4ae54aee55ff3bd798
 etc/resolv.conf 7e8ad76e0d200e93918ca2e93c99ff8ecd02071953bf1479819db3ac0dbb6d07
