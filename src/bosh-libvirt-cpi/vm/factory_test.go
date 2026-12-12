@@ -262,6 +262,111 @@ var _ = Describe("vm.Factory", func() {
 			Expect(err.Error()).To(ContainSubstring("Mounting ext4 for VM injection"))
 		})
 
+		Describe("guest config for hot-plugged persistent disks", func() {
+			var agentJSONPath string
+
+			// The warden-boshlite stemcell's agent.json (stemcell builder base_warden stage).
+			const wardenAgentJSON = `{
+  "Platform": {"Linux": {
+    "UseDefaultTmpDir": true,
+    "UsePreformattedPersistentDisk": true,
+    "BindMountPersistentDisk": true,
+    "SkipDiskSetup": true,
+    "UseMonitIptablesFirewall": true
+  }},
+  "Infrastructure": {"Settings": {"Sources": [{"Type": "File", "SettingsPath": "/var/vcap/bosh/warden-cpi-agent-env.json"}]}}
+}`
+
+			createVM := func() error {
+				stemcellImg := filepath.Join(tmpDir, "stemcell.img")
+				_ = os.WriteFile(stemcellImg, []byte("fake"), 0644)
+				stemcell.ImagePathResult = stemcellImg
+				_, err := factory.Create(apiv1.NewAgentID("agent-1"), stemcell, cloudProps, apiv1.Networks{}, apiv1.NewVMEnv(nil))
+				return err
+			}
+
+			BeforeEach(func() {
+				agentJSONPath = filepath.Join(tmpDir, "vms/vm-uuid-vm-1/rootfs.img.mnt/var/vcap/bosh/agent.json")
+			})
+
+			It("switches the agent from warden bind mounts to virtio block devices", func() {
+				runner.PutContents = map[string][]byte{agentJSONPath: []byte(wardenAgentJSON)}
+				Expect(createVM()).To(Succeed())
+
+				var cfg map[string]interface{}
+				Expect(json.Unmarshal(runner.PutContents[agentJSONPath], &cfg)).To(Succeed())
+				linux := cfg["Platform"].(map[string]interface{})["Linux"].(map[string]interface{})
+				Expect(linux["BindMountPersistentDisk"]).To(Equal(false))
+				Expect(linux["UsePreformattedPersistentDisk"]).To(Equal(false))
+				Expect(linux["DevicePathResolutionType"]).To(Equal("virtio"))
+				// The agent globs /dev/disk/by-id/<transformed disk CID>; virtio
+				// exposes only the first 20 chars as virtio-<serial>.
+				Expect(linux["DiskIDTransformPattern"]).To(Equal("^(.{20}).*$"))
+				Expect(linux["DiskIDTransformReplacement"]).To(Equal("virtio-${1}"))
+				Expect(linux["SkipDiskSetup"]).To(Equal(true))
+				Expect(linux["UseMonitIptablesFirewall"]).To(Equal(true))
+				Expect(cfg["Infrastructure"]).ToNot(BeNil())
+			})
+
+			It("still creates the VM when agent.json is unreadable", func() {
+				runner.PutContents = map[string][]byte{agentJSONPath: []byte("not json")}
+				Expect(createVM()).To(Succeed())
+				Expect(runner.PutContents[agentJSONPath]).To(Equal([]byte("not json")))
+			})
+
+			It("hints the ephemeral disk as the guest device /dev/vdb, not the host image path", func() {
+				// With virtio resolution the agent must find the ephemeral disk in
+				// the guest at bootstrap, or it aborts (GetEphemeralDiskPath).
+				// The guest reads the settings file injected into its rootfs (the
+				// host-side store env.json is not visible to it).
+				Expect(createVM()).To(Succeed())
+				env := string(runner.PutContents[filepath.Join(tmpDir, "vms/vm-uuid-vm-1/rootfs.img.mnt/var/vcap/bosh/warden-cpi-agent-env.json")])
+				Expect(env).To(ContainSubstring(`"ephemeral":"/dev/vdb"`))
+				Expect(env).ToNot(ContainSubstring(filepath.Join(tmpDir, "disks")))
+			})
+
+			It("creates the /dev/fd and std stream links that bash process substitution needs", func() {
+				Expect(createVM()).To(Succeed())
+				initScript := string(runner.PutContents[filepath.Join(tmpDir, "vms/vm-uuid-vm-1/rootfs.img.mnt/bosh-init")])
+				Expect(initScript).To(ContainSubstring("ln -sfn /proc/self/fd /dev/fd"))
+				Expect(initScript).To(ContainSubstring("ln -sfn /proc/self/fd/0 /dev/stdin"))
+				Expect(initScript).To(ContainSubstring("ln -sfn /proc/self/fd/1 /dev/stdout"))
+				Expect(initScript).To(ContainSubstring("ln -sfn /proc/self/fd/2 /dev/stderr"))
+			})
+
+			It("passes the ephemeral image's format to the domain (raw when qemu-img was missing)", func() {
+				runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
+					if name == "qemu-img" {
+						return "", 127, errors.New("qemu-img: not found") // dd fallback image
+					}
+					return "", 0, nil
+				}
+				defer func() { runner.ExecuteFunc = nil }()
+				Expect(createVM()).To(Succeed())
+				Expect(ext4Builder.BuildDomainDisks.EphemeralFormat).To(Equal("raw"))
+			})
+
+			It("pre-creates /var/vcap/store owned by vcap (uid 1000), like the LXC rootfs", func() {
+				var cmds []string
+				runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
+					cmds = append(cmds, name+" "+strings.Join(args, " "))
+					return "", 0, nil
+				}
+				defer func() { runner.ExecuteFunc = nil }()
+				Expect(createVM()).To(Succeed())
+				store := filepath.Join(tmpDir, "vms/vm-uuid-vm-1/rootfs.img.mnt/var/vcap/store")
+				Expect(cmds).To(ContainElement("mkdir -p " + store))
+				Expect(cmds).To(ContainElement("chown 1000:1000 " + store))
+			})
+
+			It("does not mount a tmpfs over /var/vcap/store in /bosh-init", func() {
+				Expect(createVM()).To(Succeed())
+				initScript := string(runner.PutContents[filepath.Join(tmpDir, "vms/vm-uuid-vm-1/rootfs.img.mnt/bosh-init")])
+				Expect(initScript).To(ContainSubstring("mkdir -p /var/vcap/store"))
+				Expect(initScript).ToNot(MatchRegexp(`tmpfs\s+/var/vcap/store`))
+			})
+		})
+
 		It("runs through ext4 injection without error when all commands succeed", func() {
 			stemcellImg := filepath.Join(tmpDir, "stemcell.img")
 			_ = os.WriteFile(stemcellImg, []byte("fake"), 0644)

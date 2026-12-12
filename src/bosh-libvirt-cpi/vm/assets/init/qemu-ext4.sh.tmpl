@@ -3,15 +3,22 @@ export PATH=/var/vcap/bosh/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 mount -t proc proc /proc 2>/dev/null || true
 mount -t sysfs sysfs /sys 2>/dev/null || true
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
+# A bare devtmpfs lacks the links systemd normally creates; bash process
+# substitution (>(...), used by job ctl/pre-start logging) needs /dev/fd.
+ln -sfn /proc/self/fd /dev/fd
+ln -sfn /proc/self/fd/0 /dev/stdin
+ln -sfn /proc/self/fd/1 /dev/stdout
+ln -sfn /proc/self/fd/2 /dev/stderr
 mkdir -p /dev/shm && mount -t tmpfs -o size=256m tmpfs /dev/shm 2>/dev/null || true
 mkdir -p /dev/pts && mount -t devpts devpts /dev/pts 2>/dev/null || true
 ip link set lo up 2>/dev/null || true
 # Set shared memory limits required by postgres pre-start
 sysctl -w kernel.shmmax=67108864 2>/dev/null || true
 sysctl -w kernel.shmall=4194304 2>/dev/null || true
-# Mount tmpfs at /var/vcap/store so postgres can write its data directory.
+# /var/vcap/store lives on the root filesystem until the agent mounts a
+# hot-plugged persistent disk over it (a tmpfs here would make the agent treat
+# the disk as a migration target).
 mkdir -p /var/vcap/store
-mount -t tmpfs -o size=4G tmpfs /var/vcap/store 2>/dev/null || true
 {{.QemuNetScript}}python3 -c "
 import http.server, socketserver, sys, time, subprocess, os
 socketserver.TCPServer.allow_reuse_address = True
@@ -29,7 +36,7 @@ def xml():
         n = tpl.get('name','')
         if n and n not in ('bpm','libvirt_cpi') and n not in svcs: svcs.append(n)
     except: pass
-  svc_xml = ''.join('<service name=\"%(s)s\" type=\"5\"><status>0</status><monitor>1</monitor><pendingaction>0</pendingaction></service>' % {'s':s} for s in svcs)
+  svc_xml = ''.join('<service name=\"%(s)s\" type=\"5\"><status>%(st)d</status><monitor>%(mo)d</monitor><pendingaction>0</pendingaction></service>' % dict(s=s, st=monit_status(s)[0], mo=monit_status(s)[1]) for s in svcs)
   grp_xml = '<servicegroup name=\"vcap\">' + ''.join('<service>%s</service>' % s for s in svcs) + '</servicegroup>' if svcs else ''
   result = ('<monit id=\"stub\" incarnation=\"'+ inc + '\" version=\"5\"><services>' + svc_xml + '</services><servicegroups>' + grp_xml + '</servicegroups></monit>')
   import os as _os
@@ -76,6 +83,149 @@ def _pid_alive(pidfile):
     os.kill(pid, 0)
     return True
   except: return False
+# Classic monit jobs (no bpm.yml) are started/stopped with the start/stop
+# program from their monitrc, as the uid/gid monit would use, and reported by
+# their pidfile. bpm and director services keep the handling further down.
+MONIT_GLOB = '/var/vcap/monit/job/*.monitrc'
+JOBS_DIR = '/var/vcap/jobs'
+STARTED = set()
+STARTED_AT = {}
+RESTARTS = {}
+GEN = {}
+PENDING = {}
+START_PROCS = {}
+MAX_RESTARTS = 5
+START_GRACE = 60
+def monit_services():
+  import glob, re
+  q = chr(34)
+  out = {}
+  for f in sorted(glob.glob(MONIT_GLOB)):
+    job = re.sub(r'^[0-9]+_', '', os.path.basename(f)[:-len('.monitrc')])
+    for block in re.split(r'(?m)^(?=check process )', open(f).read()):
+      m = re.match(r'check process (\S+)', block)
+      if not m: continue
+      d = {'job': job, 'start': None, 'stop': None, 'uid': None, 'gid': None, 'pidfile': None, 'matching': None, 'depends': []}
+      # monit syntax: 'with' and 'and' are optional noise words, '=' is optional.
+      pm = re.search(r'(?:with\s+)?pidfile\s+'+q+r'?([^\s'+q+']+)', block)
+      if pm: d['pidfile'] = pm.group(1)
+      mm = re.match(r'check process \S+\s+matching\s+'+q+'([^'+q+']+)'+q, block)
+      if mm: d['matching'] = mm.group(1)
+      sm = re.search(r'start program\s*=?\s*'+q+'([^'+q+']+)'+q+r'(?:\s+as\s+uid\s+(\S+))?(?:\s+(?:and\s+)?(?:as\s+)?gid\s+(\S+))?', block)
+      if sm: d['start'], d['uid'], d['gid'] = sm.group(1), sm.group(2), sm.group(3)
+      tm = re.search(r'stop program\s*=?\s*'+q+'([^'+q+']+)'+q, block)
+      if tm: d['stop'] = tm.group(1)
+      for dm in re.findall(r'depends on ([^\n]+)', block):
+        d['depends'] += [x for x in re.split(r'[\s,]+', dm) if x]
+      out[m.group(1)] = d
+  return out
+def is_monitrc_managed(svc):
+  d = monit_services().get(svc)
+  return bool(d and d['start'] and not os.path.exists(os.path.join(JOBS_DIR, d['job'], 'config', 'bpm.yml')))
+def _svc_alive(d):
+  # Processes are found by their pidfile or, for 'matching', by command line.
+  if d['pidfile']: return _pid_alive(d['pidfile'])
+  if d['matching']:
+    try: return subprocess.run(['pgrep', '-f', d['matching']], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except Exception: return False
+  return False
+def monit_status(svc):
+  # (status, monitor): 0/1 running, 512/1 not running, 0/0 not monitored.
+  if not is_monitrc_managed(svc): return (0, 1)
+  if svc not in STARTED: return (0, 0)
+  return (0, 1) if _svc_alive(monit_services()[svc]) else (512, 1)
+def _ids(uid, gid):
+  import pwd, grp
+  try: u = pwd.getpwnam(uid).pw_uid
+  except Exception: u = int(uid) if str(uid).isdigit() else 1000
+  try: g = grp.getgrnam(gid).gr_gid
+  except Exception: g = int(gid) if str(gid).isdigit() else u
+  return u, g
+def run_program(cmd, uid, gid, log):
+  args = ['/bin/sh', '-c', cmd]
+  if uid:
+    u, g = _ids(uid, gid or uid)
+    setpriv = next((p for p in ['/usr/bin/setpriv','/usr/sbin/setpriv','/sbin/setpriv'] if os.path.exists(p)), 'setpriv')
+    args = [setpriv, '--reuid='+str(u), '--regid='+str(g), '--clear-groups', '--'] + args
+  return subprocess.Popen(args, stdout=log, stderr=log, start_new_session=True)
+def deps_running(svc):
+  return all(monit_status(dep) == (0, 1) for dep in monit_services().get(svc, {}).get('depends', []))
+def wait_for_deps(svc, timeout=300, interval=2):
+  # monit only starts a service once everything it depends on is running.
+  import time
+  deadline = time.time() + timeout
+  while not deps_running(svc):
+    if time.time() >= deadline: return False
+    time.sleep(interval)
+  return True
+def start_in_progress(svc):
+  # A start waiting for dependencies, or a start program still running.
+  p = START_PROCS.get(svc)
+  return svc in PENDING or (p is not None and p.poll() is None)
+def cancel_pending_start(svc):
+  GEN[svc] = GEN.get(svc, 0) + 1; PENDING.pop(svc, None)
+def start_monitrc_svc(svc, log):
+  import threading, time
+  d = monit_services()[svc]
+  # Like monit, don't start a service again that is running or starting.
+  if start_in_progress(svc) or _svc_alive(d):
+    STARTED.add(svc); return None
+  STARTED.add(svc); STARTED_AT[svc] = time.time(); RESTARTS[svc] = 0
+  gen = GEN[svc] = GEN.get(svc, 0) + 1; PENDING[svc] = gen
+  def _run():
+    try:
+      if not wait_for_deps(svc):
+        log.write('dependencies of '+svc+' not running: '+str(d['depends'])+'\n'); log.flush()
+      # Stopped or unmonitored while waiting: don't start it after all.
+      if GEN.get(svc) != gen or svc not in STARTED: return
+      STARTED_AT[svc] = time.time()
+      START_PROCS[svc] = run_program(d['start'], d['uid'], d['gid'], log)
+      log.write('started '+svc+' via monitrc start program as '+str(d['uid'])+'\n'); log.flush()
+      console_log('started '+svc+' via monitrc start program')
+    finally:
+      if PENDING.get(svc) == gen: PENDING.pop(svc, None)
+  t = threading.Thread(target=_run, daemon=True); t.start()
+  return t
+def check_restarts(log):
+  # One monit cycle: re-run the start program of started services whose
+  # process died, after their start grace period, while their dependencies
+  # run, at most MAX_RESTARTS times.
+  import time
+  procs = []
+  for svc in sorted(STARTED):
+    if not is_monitrc_managed(svc) or monit_status(svc) != (512, 1): continue
+    if start_in_progress(svc): continue
+    if time.time() - STARTED_AT.get(svc, 0) < START_GRACE: continue
+    if RESTARTS.get(svc, 0) >= MAX_RESTARTS or not deps_running(svc): continue
+    d = monit_services()[svc]
+    RESTARTS[svc] = RESTARTS.get(svc, 0) + 1; STARTED_AT[svc] = time.time()
+    log.write('restarting '+svc+' (attempt '+str(RESTARTS[svc])+')\n'); log.flush()
+    console_log('restarting '+svc+' (attempt '+str(RESTARTS[svc])+')')
+    START_PROCS[svc] = run_program(d['start'], d['uid'], d['gid'], log)
+    procs.append(START_PROCS[svc])
+  return procs
+def watchdog_loop(interval=10):
+  import time
+  os.makedirs('/var/vcap/bosh/log', exist_ok=True)
+  log = open('/var/vcap/bosh/log/monit-watchdog.log', 'a')
+  while True:
+    try: check_restarts(log)
+    except Exception as e: log.write('watchdog: '+str(e)+'\n'); log.flush()
+    time.sleep(interval)
+def unmonitor_svc(svc):
+  # monit's unmonitor only stops watching a service; it keeps running (the
+  # agent unmonitors before drain scripts, which expect their job up).
+  STARTED.discard(svc); cancel_pending_start(svc)
+def stop_svc(svc):
+  if not is_monitrc_managed(svc): return
+  STARTED.discard(svc); cancel_pending_start(svc)
+  d = monit_services()[svc]
+  if not d['stop']: return
+  import os as _os3; _os3.makedirs('/var/vcap/bosh/log', exist_ok=True)
+  log = open('/var/vcap/bosh/log/monit-'+svc+'.log','a')
+  console_log('stop_svc via monitrc: '+svc)
+  try: run_program(d['stop'], d['uid'], d['gid'], log).wait(timeout=120)
+  except Exception as e: log.write('stop program failed: '+str(e)+'\n'); log.flush()
 def start_svc(svc):
   import glob, socket, time
   import os as _os2; _os2.makedirs('/var/vcap/bosh/log', exist_ok=True)
@@ -222,6 +372,9 @@ def start_svc(svc):
       for f in filenames:
         try: os.chown(os.path.join(dirpath, f), 1000, 1000)
         except: pass
+  if is_monitrc_managed(svc):
+    start_monitrc_svc(svc, log)
+    return
   bpmyml = '/var/vcap/jobs/' + job + '/config/bpm.yml'
   if os.path.exists(bpmyml):
     try:
@@ -314,12 +467,17 @@ class H(http.server.BaseHTTPRequestHandler):
     svc = self.path.strip('/')
     if svc and 'action=start' in body:
       start_svc(svc)
+    elif svc and 'action=stop' in body:
+      stop_svc(svc)
+    elif svc and 'action=unmonitor' in body:
+      unmonitor_svc(svc)
     self.send_response(200)
     self.send_header('Content-Length','0')
     self.end_headers()
   def log_message(self, fmt, *a):
     open('/var/vcap/bosh/log/monit-req.log','a').write('[%s] %s %s\n' % (self.log_date_time_string(), self.command, self.path))
 try:
+  import threading as _wd; _wd.Thread(target=watchdog_loop, daemon=True).start()
   srv = socketserver.TCPServer(('127.0.0.1',2822),H)
   sys.stderr.write('monit stub: ready\\n')
   sys.stderr.flush()

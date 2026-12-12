@@ -58,6 +58,7 @@ func (f Factory) Create(size int) (Disk, error) {
 
 	sizeStr := strconv.Itoa(size) + "M"
 	// Try qemu-img first (produces qcow2 for QEMU/KVM); fall back to dd (raw).
+	format := "qcow2"
 	out, _, qemuErr := f.runner.Execute("qemu-img", "create", "-f", "qcow2", disk.ImagePath(), sizeStr)
 	if qemuErr != nil {
 		// Fall back to sparse raw image via dd.
@@ -72,10 +73,15 @@ func (f Factory) Create(size int) (Disk, error) {
 		if err != nil {
 			return nil, bosherr.WrapErrorf(err, "Creating disk image (qemu-img failed: %s)", out)
 		}
+		format = "raw"
 	} else {
 		if _, _, err := f.runner.Execute("chmod", "0644", disk.ImagePath()); err != nil {
 			return nil, bosherr.WrapError(err, "Setting disk image permissions")
 		}
+	}
+
+	if err := disk.recordFormat(format); err != nil {
+		return nil, bosherr.WrapError(err, "Recording disk image format")
 	}
 
 	return disk, nil

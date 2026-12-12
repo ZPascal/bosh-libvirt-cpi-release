@@ -1,3 +1,4 @@
+disks/disk-disk-uuid-1/format bddbfd77c2fbc6cdf3061d9f3d53d9de47343e139277c662463425c078626f4f
 vms/vm-uuid-vm-1/disk-disk-uuid-1-disk-attachment.json <nondeterministic>
 vms/vm-uuid-vm-1/env.iso <nondeterministic>
 vms/vm-uuid-vm-1/env.json <nondeterministic>

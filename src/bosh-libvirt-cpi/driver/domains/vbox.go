@@ -54,3 +54,7 @@ func (b VBoxDomainBuilder) BuildStemcellDomain(id string, imagePath string) (str
 </domain>`, xmlEscape(id), xmlEscape(imagePath))
 	return xml, nil
 }
+
+func (b VBoxDomainBuilder) BuildPersistentDiskXML(imagePath, format, target, serial string) (string, error) {
+	return "", driver.ErrPersistentDiskUnsupported
+}

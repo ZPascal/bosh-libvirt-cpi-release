@@ -193,6 +193,107 @@ func (d LibvirtDriver) UpdateDomainCPUs(id string, cpus int) error {
 	})
 }
 
+// deviceModifyFlags always updates the persistent config and, for a running
+// domain, the live one too, so a hot-plugged disk survives a restart.
+func deviceModifyFlags(dom *libvirt.Domain) (libvirt.DomainDeviceModifyFlags, error) {
+	flags := libvirt.DOMAIN_DEVICE_MODIFY_CONFIG
+	active, err := dom.IsActive()
+	if err != nil {
+		return 0, err
+	}
+	if active {
+		flags |= libvirt.DOMAIN_DEVICE_MODIFY_LIVE
+	}
+	return flags, nil
+}
+
+func (d LibvirtDriver) AttachDevice(id, xml string) error {
+	d.logger.Debug(d.logTag, "Attaching device to domain '%s'", id)
+	return d.withDomain(id, func(dom *libvirt.Domain) error {
+		flags, err := deviceModifyFlags(dom)
+		if err != nil {
+			return err
+		}
+		return dom.AttachDeviceFlags(xml, flags)
+	})
+}
+
+// detachWaitTimeout bounds how long DetachDevice waits for the guest to
+// release a live device; libvirt returns before the guest has acknowledged.
+const detachWaitTimeout = 30 * time.Second
+
+// errDetachPending means the guest hasn't released a live device in time.
+var errDetachPending = errors.New("guest has not released the disk yet")
+
+func (d LibvirtDriver) DetachDevice(id, xml string) error {
+	d.logger.Debug(d.logTag, "Detaching device from domain '%s'", id)
+	return d.withDomain(id, func(dom *libvirt.Domain) error {
+		flags, err := deviceModifyFlags(dom)
+		if err != nil {
+			return err
+		}
+		if err := dom.DetachDeviceFlags(xml, flags); err != nil {
+			if isDeviceMissing(err) {
+				d.logger.Debug(d.logTag, "Device already detached from domain '%s'", id)
+				return nil
+			}
+			return err
+		}
+		if flags&libvirt.DOMAIN_DEVICE_MODIFY_LIVE == 0 {
+			return nil
+		}
+		err = d.waitForDiskRemoval(dom, diskTargetFromXML(xml))
+		if errors.Is(err, errDetachPending) {
+			// The device is already gone from the domain's config; only the live
+			// unplug waits for the guest. A hung or not-yet-booted guest never
+			// acknowledges it, and failing here would block BOSH from detaching
+			// (and then recreating) an unresponsive VM. QEMU releases the image
+			// when the guest acks or the domain is destroyed.
+			d.logger.Warn(d.logTag, "Domain '%s': %s; continuing", id, err)
+			return nil
+		}
+		return err
+	})
+}
+
+// DiskTargets returns the target devs of the domain's disks, from the live
+// domain while it runs: a disk the guest hasn't released yet is still there.
+func (d LibvirtDriver) DiskTargets(id string) ([]string, error) {
+	var targets []string
+	err := d.withDomain(id, func(dom *libvirt.Domain) error {
+		domXML, err := dom.GetXMLDesc(0)
+		if err != nil {
+			return err
+		}
+		targets, err = domainDiskTargets(domXML)
+		return err
+	})
+	return targets, err
+}
+
+// waitForDiskRemoval polls the live domain until the guest has released the
+// disk at target, so the image can be attached elsewhere right away (QEMU
+// holds a write lock on it until then).
+func (d LibvirtDriver) waitForDiskRemoval(dom *libvirt.Domain, target string) error {
+	if target == "" {
+		return nil
+	}
+	deadline := time.Now().Add(detachWaitTimeout)
+	for {
+		liveXML, err := dom.GetXMLDesc(0)
+		if err != nil {
+			return err
+		}
+		if !domainHasTarget(liveXML, target) {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%w: disk %s still attached after %s", errDetachPending, target, detachWaitTimeout)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
 func (d LibvirtDriver) CreateStorageVol(poolName, volName string, sizeMB int) (string, error) {
 	d.logger.Debug(d.logTag, "Creating storage vol '%s' in pool '%s'", volName, poolName)
 	pool, err := d.conn.LookupStoragePoolByName(poolName)

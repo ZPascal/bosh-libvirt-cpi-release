@@ -57,6 +57,24 @@ var _ = Describe("disk.Factory", func() {
 			Expect(dk.ImagePath()).To(Equal(filepath.Join(tmpDir, "disks", "disk-abc-123", "disk.img")))
 		})
 
+		It("records qcow2 when qemu-img creates the image", func() {
+			dk, err := factory.Create(1024)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(runner.PutContents).To(HaveKeyWithValue(filepath.Join(dk.Path(), "format"), []byte("qcow2")))
+		})
+
+		It("records raw when it falls back to dd", func() {
+			runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
+				if name == "qemu-img" {
+					return "", 127, errors.New("qemu-img: not found")
+				}
+				return "", 0, nil
+			}
+			dk, err := factory.Create(1024)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(runner.PutContents).To(HaveKeyWithValue(filepath.Join(dk.Path(), "format"), []byte("raw")))
+		})
+
 		It("returns error when UUID generation fails", func() {
 			uuidGen.err = errors.New("uuid failure")
 			_, err := factory.Create(1024)
