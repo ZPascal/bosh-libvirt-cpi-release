@@ -237,6 +237,122 @@ var _ = Describe("vm.Factory", func() {
 		})
 	})
 
+	Describe("Create (vmdk/VBox branch)", func() {
+		var (
+			vboxBuilder *driverfakes.FakeDomainBuilder
+			vmDir       string
+			calls       [][]string
+		)
+
+		createVM := func() error {
+			_, err := factory.Create(
+				apiv1.NewAgentID("agent-1"),
+				stemcell,
+				cloudProps,
+				apiv1.Networks{},
+				apiv1.NewVMEnv(nil),
+			)
+			return err
+		}
+
+		BeforeEach(func() {
+			vboxBuilder = &driverfakes.FakeDomainBuilder{
+				BuildDomainXML:        "<domain/>",
+				DiskImageFormatResult: "vmdk",
+				EphemeralDiskResult:   driver.EphemeralDiskLayout{ImageFormat: "vmdk", Hint: "1"},
+			}
+			factory = vm.NewFactory(
+				vm.FactoryOpts{DirPath: filepath.Join(tmpDir, "vms")},
+				vmUUIDGen,
+				drv,
+				runner,
+				vboxBuilder,
+				diskFactory,
+				apiv1.AgentOptions{Mbus: "nats://nats:nats-password@127.0.0.1:4222"},
+				apiv1.NewStemcellAPIVersion(&stubCallContext{version: 2}),
+				logger,
+			)
+			stemcell.ImagePathResult = "/stemcells/sc-1/image.vmdk"
+			vmDir = filepath.Join(tmpDir, "vms", "vm-uuid-vm-1")
+			calls = nil
+			runner.ExecuteFunc = func(path string, args ...string) (string, int, error) {
+				calls = append(calls, append([]string{path}, args...))
+				return "", 0, nil
+			}
+		})
+
+		It("writes env.iso to the VM store once, before the domain is defined", func() {
+			drv.DefineDomainErr = errors.New("define failed")
+			Expect(createVM()).To(MatchError(ContainSubstring("Defining domain")))
+
+			isoPath := filepath.Join(vmDir, "env.iso")
+			Expect(runner.PutContents[isoPath]).ToNot(BeEmpty())
+			Expect(runner.PutCalls).To(ContainElement(isoPath))
+			n := 0
+			for _, p := range runner.PutCalls {
+				if p == isoPath {
+					n++
+				}
+			}
+			Expect(n).To(Equal(1))
+		})
+
+		It("keeps the injected blobstore and mbus cert in env.json and env.iso", func() {
+			// env.iso is written from env.json, as on every later disk change;
+			// the keys injected for the bootstrap agent must be in both.
+			Expect(createVM()).To(Succeed())
+
+			for _, name := range []string{"env.json", "env.iso"} {
+				contents := string(runner.PutContents[filepath.Join(vmDir, name)])
+				Expect(contents).To(ContainSubstring(`"blobstore"`), name)
+				Expect(contents).To(ContainSubstring(`"blobstore_path"`), name)
+				Expect(contents).To(ContainSubstring(`"cert"`), name)
+			}
+		})
+
+		It("creates the ephemeral disk as a VMDK and hints it as SCSI target 1", func() {
+			Expect(createVM()).To(Succeed())
+
+			Expect(calls).To(ContainElement(And(
+				HaveLen(6),
+				WithTransform(func(c []string) []string { return c[:4] }, Equal([]string{"qemu-img", "create", "-f", "vmdk"})),
+			)))
+			env := string(runner.PutContents[filepath.Join(vmDir, "env.iso")])
+			Expect(env).To(ContainSubstring(`"ephemeral":"1"`))
+			Expect(env).ToNot(ContainSubstring(filepath.Join(tmpDir, "disks")))
+		})
+
+		It("gives the VM a differencing root disk on the stemcell's VMDK instead of a copy", func() {
+			Expect(createVM()).To(Succeed())
+
+			rootDisk := filepath.Join(vmDir, "root.vdi")
+			Expect(calls).To(ContainElement([]string{
+				"VBoxManage", "createmedium", "disk",
+				"--diffparent", "/stemcells/sc-1/image.vmdk",
+				"--filename", rootDisk,
+				"--format", "VDI",
+			}))
+			for _, c := range calls {
+				Expect(c).ToNot(ContainElement("convert"), "no copy of the stemcell")
+			}
+			Expect(vboxBuilder.BuildDomainDisks.RootDisk).To(Equal(rootDisk))
+			Expect(vboxBuilder.BuildDomainDisks.EphemeralDisk).To(HaveSuffix("disk.img"))
+			Expect(vboxBuilder.BuildDomainDisks.ConfigDisk).To(Equal(filepath.Join(vmDir, "env.iso")))
+		})
+
+		It("fails and releases the root disk when the domain can't be created", func() {
+			runner.ExecuteFunc = func(path string, args ...string) (string, int, error) {
+				calls = append(calls, append([]string{path}, args...))
+				if path == "VBoxManage" && args[0] == "createmedium" {
+					return "boom", 1, errors.New("createmedium failed")
+				}
+				return "", 0, nil
+			}
+			Expect(createVM()).To(MatchError(ContainSubstring("Creating root disk from stemcell")))
+			Expect(calls).To(ContainElement([]string{"VBoxManage", "closemedium", "disk", filepath.Join(vmDir, "root.vdi")}))
+		})
+	})
+
 	Describe("Create (ext4 branch)", func() {
 		var ext4Builder *driverfakes.FakeDomainBuilder
 
@@ -244,6 +360,7 @@ var _ = Describe("vm.Factory", func() {
 			ext4Builder = &driverfakes.FakeDomainBuilder{
 				BuildDomainXML:        "<domain/>",
 				DiskImageFormatResult: "ext4",
+				EphemeralDiskResult:   driver.EphemeralDiskLayout{ImageFormat: "qcow2", Hint: "/dev/vdb"},
 			}
 			factory = vm.NewFactory(
 				vm.FactoryOpts{DirPath: filepath.Join(tmpDir, "vms")},

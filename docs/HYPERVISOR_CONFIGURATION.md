@@ -10,8 +10,9 @@ The BOSH Libvirt CPI uses libvirt as a unified interface to multiple virtualizat
 
 | Hypervisor | Type | Status | Best For |
 |------------|------|--------|----------|
-| **lxc** (Containers) | `lxc:///` | ✅ Stable | Lightweight containers, fast setup |
-| **qemu** (KVM) | `qemu:///system` | ✅ Stable | ARM support, good performance |
+| **qemu** (KVM) | Full virtualization | ✅ Stable | Production deployments, best performance |
+| **vbox** (VirtualBox) | Desktop virtualization | ✅ Stable | Development, desktop environments |
+| **lxc** (Containers) | Linux Containers | ✅ Stable | Lightweight workloads, fast startup |
 
 ## Configuration Parameters
 
@@ -19,7 +20,7 @@ The BOSH Libvirt CPI uses libvirt as a unified interface to multiple virtualizat
 
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
-| `hypervisor` | string | No | `qemu` | Hypervisor type: qemu or lxc |
+| `hypervisor` | string | No | `qemu` | Hypervisor type: `qemu`, `vbox`, `lxc` |
 | `uri` | string | No | Auto-generated | Libvirt connection URI |
 | `bin_path` | string | No | `virsh` | Path to virsh binary |
 | `store_dir` | string | Yes | - | Directory for VM and disk storage |
@@ -40,6 +41,7 @@ The BOSH Libvirt CPI uses libvirt as a unified interface to multiple virtualizat
 If you don't specify a `uri`, it will be automatically generated based on the `hypervisor`:
 
 - `qemu` → `qemu:///system`
+- `vbox` → `vbox:///session`
 - `lxc` → `lxc:///`
 
 ## Hypervisor-Specific Configuration
@@ -104,6 +106,64 @@ sudo usermod -aG kvm $USER
 - Support for live migration
 - Advanced CPU and memory management
 - qcow2 disk format with compression and snapshots
+
+### VirtualBox (Development)
+
+**Prerequisites** on the libvirt host:
+```bash
+# VirtualBox, libvirt's vbox driver, and qemu-img (qemu-utils), which the CPI
+# uses to convert stemcells and create ephemeral disks
+sudo apt-get install virtualbox libvirt-daemon-system libvirt-daemon-driver-vbox qemu-utils
+
+# The VMs' network: a host-only interface, with the host at 192.168.56.1
+sudo VBoxManage hostonlyif create          # creates vboxnet0
+sudo VBoxManage hostonlyif ipconfig vboxnet0 --ip 192.168.56.1 --netmask 255.255.255.0
+
+# Restart libvirt
+sudo systemctl restart libvirtd
+```
+
+**Stemcells:** use vSphere stemcells (e.g.
+`https://bosh.io/d/stemcells/bosh-vsphere-esxi-ubuntu-noble`), as
+bosh-virtualbox-cpi does. The CPI takes the VMDK out of the stemcell on the
+libvirt host and rejects one that reads data from other files (extents or a
+backing file outside its own file). Each VM's root disk is a VirtualBox
+differencing image on it, so creating a VM copies nothing.
+
+**Configuration** (`cpi.json`, unmarshalled into `cpi.FactoryOpts`; the BOSH job
+properties are `backend_uri`, `network` and `store_dir`). `Network` is the
+host-only interface the VMs are attached to. A `StoreDir` starting with `~` is
+resolved to the home directory on the libvirt host.
+```json
+{
+  "BackendURI": "vbox:///session",
+  "Network": "vboxnet0",
+  "StoreDir": "/home/user/.bosh_libvirt_cpi",
+  "Agent": {
+    "mbus": "https://mbus:mbus-password@0.0.0.0:6868",
+    "ntp": ["0.pool.ntp.org", "1.pool.ntp.org"]
+  }
+}
+```
+The bootstrap agent's local blobstore is added to the VMs' agent settings by
+the CPI itself; `Agent` only takes `mbus` and `ntp`.
+
+**Which VirtualBox the VMs run in:** libvirt's vbox driver runs VMs in the
+VirtualBox of the user that connects to it, and the CPI creates and releases
+their disks with `VBoxManage` as the user it runs commands as. These must be
+the same user:
+- Without `Host`, the CPI connects to `vbox:///session` and runs `VBoxManage`
+  as the user running the CPI.
+- With `Host` set, the CPI tunnels to the host's system libvirtd socket over
+  SSH and connects as root (the tunnel always uses `vbox+unix:///system`,
+  whatever `BackendURI` says), so the SSH `Username` must be `root`.
+
+**Features:**
+- Desktop-friendly virtualization (macOS, Windows, Linux)
+- No KVM required - runs on any x86 host
+- Agent env delivered via ISO config drive (`env.iso`, third IDE disk), read by
+  the vSphere stemcell's agent
+- vmdk disk format; no persistent disks
 
 ### LXC (Containers)
 
@@ -196,6 +256,7 @@ Different hypervisors support different disk formats:
 | Hypervisor | Default Format | Alternatives |
 |------------|---------------|--------------|
 | QEMU/KVM | qcow2 | raw, qcow, vmdk |
+| VirtualBox | vmdk | - |
 | LXC | Directory | - |
 
 Disk images are created with `qemu-img` (qcow2). If `qemu-img` is missing on
@@ -207,6 +268,7 @@ the libvirt host, the CPI falls back to a raw image and attaches it as raw.
 |---------|------------------|
 | QEMU/KVM, direct kernel boot (`qemu:///system?kernel=1`) | Supported |
 | QEMU/KVM, disk boot (`qemu:///system`) | Not supported (use kernel boot) |
+| VirtualBox | Not supported |
 | LXC | Not supported |
 
 On QEMU, `attach_disk` hot-plugs the disk image into the running VM as a

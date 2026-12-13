@@ -42,7 +42,21 @@ func NewFactory(
 	}
 }
 
+// Create creates a qcow2 disk image of size MiB, or a raw one when qemu-img
+// is missing on the libvirt host.
 func (f Factory) Create(size int) (Disk, error) {
+	return f.CreateFormat(size, "qcow2")
+}
+
+// CreateFormat creates a disk image of size MiB in format: "qcow2" (raw when
+// qemu-img is missing on the libvirt host) or "vmdk" (for VirtualBox, which
+// can't open the qcow2 v3 images qemu-img creates by default; it needs
+// qemu-img).
+func (f Factory) CreateFormat(size int, format string) (Disk, error) {
+	if format != "qcow2" && format != "vmdk" {
+		return nil, bosherr.Errorf("Unsupported disk image format '%s'", format)
+	}
+
 	id, err := f.uuidGen.Generate()
 	if err != nil {
 		return nil, bosherr.WrapError(err, "Generating disk id")
@@ -57,9 +71,11 @@ func (f Factory) Create(size int) (Disk, error) {
 	}
 
 	sizeStr := strconv.Itoa(size) + "M"
-	// Try qemu-img first (produces qcow2 for QEMU/KVM); fall back to dd (raw).
-	format := "qcow2"
-	out, _, qemuErr := f.runner.Execute("qemu-img", "create", "-f", "qcow2", disk.ImagePath(), sizeStr)
+	out, _, qemuErr := f.runner.Execute("qemu-img", "create", "-f", format, disk.ImagePath(), sizeStr)
+	if qemuErr != nil && format == "vmdk" {
+		return nil, bosherr.WrapErrorf(qemuErr, "Creating vmdk disk image (VirtualBox needs qemu-img on the libvirt host): %s", out)
+	}
+	// Without qemu-img, fall back to a sparse raw image via dd (QEMU only).
 	if qemuErr != nil {
 		// Fall back to sparse raw image via dd.
 		_, _, err = f.runner.Execute(

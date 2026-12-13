@@ -13,6 +13,12 @@ type QEMUDomainBuilder struct{}
 
 func (b QEMUDomainBuilder) DiskImageFormat() string { return "qcow2" }
 
+// EphemeralDisk keeps the image-path hint the QEMU disk-boot backend has
+// always given; the stemcell's own agent configuration applies there.
+func (b QEMUDomainBuilder) EphemeralDisk() driver.EphemeralDiskLayout {
+	return driver.EphemeralDiskLayout{ImageFormat: "qcow2", HostPathHint: true}
+}
+
 func (b QEMUDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, disks driver.DomainDiskPaths) (string, error) {
 	return qemuDomain(id, props, disks, "qcow2")
 }
@@ -87,6 +93,13 @@ var _ driver.DomainBuilder = QEMUKernelDomainBuilder{}
 // DiskImageFormat returns "ext4" so the stemcell factory creates an ext4
 // disk image from the rootfs tarball that the kernel can mount as root.
 func (b QEMUKernelDomainBuilder) DiskImageFormat() string { return "ext4" }
+
+// EphemeralDisk is vdb in the domain XML. Kernel-boot guests use virtio
+// device resolution (see the vm package's configureAgentForVirtioDisks), so
+// the agent needs the guest device, not the image path on the host.
+func (b QEMUKernelDomainBuilder) EphemeralDisk() driver.EphemeralDiskLayout {
+	return driver.EphemeralDiskLayout{ImageFormat: "qcow2", Hint: "/dev/vdb"}
+}
 
 // BuildDomain boots the given kernel with the ext4 root image as a raw disk.
 func (b QEMUKernelDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, disks driver.DomainDiskPaths) (string, error) {

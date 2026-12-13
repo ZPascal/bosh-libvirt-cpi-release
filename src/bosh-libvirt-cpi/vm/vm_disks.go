@@ -37,8 +37,8 @@ func (vm VMImpl) AttachDisk(disk bdisk.Disk) (apiv1.DiskHint, error) {
 }
 
 // AttachEphemeralDisk records the ephemeral disk and gives the agent hint for
-// it: the guest device, or an empty hint where the guest has none (LXC),
-// rather than the image path on the host.
+// it (the backend's driver.EphemeralDiskLayout): the guest device, or an empty
+// hint where the guest has none (LXC), rather than the image path on the host.
 func (vm VMImpl) AttachEphemeralDisk(disk bdisk.Disk, hint apiv1.DiskHint) error {
 	_, err := vm.attachDisk(disk, true, hint)
 	return err

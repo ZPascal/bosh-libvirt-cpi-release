@@ -48,6 +48,40 @@ var _ = Describe("disk.Factory", func() {
 		_ = os.RemoveAll(tmpDir)
 	})
 
+	Describe("CreateFormat", func() {
+		It("creates a VMDK with qemu-img for VirtualBox and records it", func() {
+			var calls [][]string
+			runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
+				calls = append(calls, append([]string{name}, args...))
+				return "", 0, nil
+			}
+			dk, err := factory.CreateFormat(1024, "vmdk")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(calls).To(ContainElement([]string{"qemu-img", "create", "-f", "vmdk", dk.ImagePath(), "1024M"}))
+			Expect(runner.PutContents).To(HaveKeyWithValue(filepath.Join(dk.Path(), "format"), []byte("vmdk")))
+			Expect(dk.Format()).To(Equal("vmdk"))
+		})
+
+		It("fails without qemu-img rather than give VirtualBox a raw image", func() {
+			var calls []string
+			runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
+				calls = append(calls, name)
+				if name == "qemu-img" {
+					return "qemu-img: not found", 127, errors.New("exit 127")
+				}
+				return "", 0, nil
+			}
+			_, err := factory.CreateFormat(1024, "vmdk")
+			Expect(err).To(MatchError(ContainSubstring("VirtualBox needs qemu-img on the libvirt host")))
+			Expect(calls).ToNot(ContainElement("dd"))
+		})
+
+		It("rejects formats it can't create", func() {
+			_, err := factory.CreateFormat(1024, "vdi")
+			Expect(err).To(MatchError(ContainSubstring("Unsupported disk image format 'vdi'")))
+		})
+	})
+
 	Describe("Create", func() {
 		It("returns disk with ID prefixed 'disk-' and correct paths", func() {
 			dk, err := factory.Create(1024)

@@ -2,6 +2,7 @@ package cpi
 
 import (
 	apiv1 "github.com/cloudfoundry/bosh-cpi-go/apiv1"
+	bosherr "github.com/cloudfoundry/bosh-utils/errors"
 	boshcmd "github.com/cloudfoundry/bosh-utils/fileutil"
 	boshlog "github.com/cloudfoundry/bosh-utils/logger"
 	boshsys "github.com/cloudfoundry/bosh-utils/system"
@@ -83,6 +84,15 @@ func (f Factory) New(ctx apiv1.CallContext) (apiv1.CPI, error) {
 
 	runner := driver.NewExpandingPathRunner(rawRunner)
 
+	// Disk image paths go into domain XML, where libvirt doesn't expand ~, so
+	// resolve a store_dir like ~/.bosh_libvirt_cpi on the libvirt host once.
+	opts := f.opts
+	storeDir, err := runner.ExpandPath(opts.StoreDir)
+	if err != nil {
+		return nil, bosherr.WrapErrorf(err, "Resolving store_dir '%s' on the libvirt host", opts.StoreDir)
+	}
+	opts.StoreDir = storeDir
+
 	domBuilder := domains.ForURI(f.opts.BackendURI) // URI validated in Validate()
 
 	var libvirtConn driver.LibvirtConn
@@ -98,16 +108,16 @@ func (f Factory) New(ctx apiv1.CallContext) (apiv1.CPI, error) {
 	d := driver.NewLibvirtDriver(libvirtConn, domBuilder, f.logger)
 
 	stemcellsOpts := bstem.FactoryOpts{
-		DirPath: f.opts.StemcellsDir(),
+		DirPath: opts.StemcellsDir(),
 	}
 
 	stemcells := bstem.NewFactory(
 		stemcellsOpts, d, domBuilder, runner, f.fs, f.uuidGen, f.compressor, f.logger)
 
-	disks := bdisk.NewFactory(f.opts.DisksDir(), f.uuidGen, d, runner, f.logger)
+	disks := bdisk.NewFactory(opts.DisksDir(), f.uuidGen, d, runner, f.logger)
 
 	vmsOpts := bvm.FactoryOpts{
-		DirPath:       f.opts.VMsDir(),
+		DirPath:       opts.VMsDir(),
 		Network:       f.opts.Network,
 		CPIBackendURI: coalesce(f.opts.InjectBackendURI, f.opts.BackendURI),
 		CPIHost:       coalesce(f.opts.InjectHost, f.opts.Host),

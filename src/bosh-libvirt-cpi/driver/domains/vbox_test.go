@@ -48,6 +48,22 @@ var _ = Describe("VBoxDomainBuilder", func() {
 			Expect(xml).To(ContainSubstring("network='bosh'"))
 		})
 
+		It("sets the interface MAC address when MAC is set", func() {
+			result, err := builder.BuildDomain("vm-vbox-mac", driver.VMDomainProps{CPUs: 1, MemoryMB: 512, MAC: "52:54:00:ab:cd:12"},
+				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk"})
+			Expect(err).To(BeNil())
+			Expect(result).To(ContainSubstring("<mac address='52:54:00:ab:cd:12'/>"))
+			var v interface{}
+			Expect(xml.NewDecoder(strings.NewReader(result)).Decode(&v)).To(Succeed())
+		})
+
+		It("omits the MAC element when MAC is empty", func() {
+			result, err := builder.BuildDomain("vm-vbox-nomac", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
+				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk"})
+			Expect(err).To(BeNil())
+			Expect(result).ToNot(ContainSubstring("<mac "))
+		})
+
 		It("does not use vboxsf driver", func() {
 			xml, err := builder.BuildDomain("vm-vbox-drv", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
 				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk"})
@@ -73,14 +89,54 @@ var _ = Describe("VBoxDomainBuilder", func() {
 			var v interface{}
 			Expect(xml.NewDecoder(strings.NewReader(result)).Decode(&v)).To(Succeed())
 		})
+
+		It("omits cdrom disk when ConfigDisk is empty", func() {
+			result, err := builder.BuildDomain("vm-vbox-nocd", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
+				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk"})
+			Expect(err).To(BeNil())
+			Expect(result).ToNot(ContainSubstring("cdrom"))
+			Expect(result).ToNot(ContainSubstring("sdc"))
+		})
+
+		It("includes cdrom disk when ConfigDisk is set", func() {
+			xmlStr, err := builder.BuildDomain("vm-vbox-cd", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
+				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk", ConfigDisk: "/vms/vm-1/env.iso"})
+			Expect(err).To(BeNil())
+			Expect(xmlStr).To(ContainSubstring("device='cdrom'"))
+			Expect(xmlStr).To(ContainSubstring("/vms/vm-1/env.iso"))
+			Expect(xmlStr).To(ContainSubstring("dev='sdc'"))
+			Expect(xmlStr).To(ContainSubstring("<readonly/>"))
+			var v interface{}
+			Expect(xml.NewDecoder(strings.NewReader(xmlStr)).Decode(&v)).To(Succeed())
+		})
+
+		It("escapes XML special characters in ConfigDisk path", func() {
+			result, err := builder.BuildDomain("vm-vbox-esc", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
+				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk", ConfigDisk: "/path&env.iso"})
+			Expect(err).To(BeNil())
+			Expect(result).To(ContainSubstring("/path&amp;env.iso"))
+			var v interface{}
+			Expect(xml.NewDecoder(strings.NewReader(result)).Decode(&v)).To(Succeed())
+		})
+	})
+
+	Describe("EphemeralDisk", func() {
+		It("is a VMDK the agent finds at SCSI target 1, the sdb (IDE port 0, device 1) of the domain", func() {
+			Expect(builder.EphemeralDisk()).To(Equal(driver.EphemeralDiskLayout{ImageFormat: "vmdk", Hint: "1"}))
+			xml, err := builder.BuildDomain("vm-1", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
+				driver.DomainDiskPaths{RootDisk: "/root.vdi", EphemeralDisk: "/eph/disk.img"})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(xml).To(MatchRegexp(`<source file='/eph/disk.img'/>\s*<target dev='sdb' bus='ide'/>`))
+		})
 	})
 
 	Describe("BuildStemcellDomain", func() {
-		It("contains stemcell name and image path", func() {
+		It("names the stemcell but attaches no disk, so VMs can get differencing images on its VMDK", func() {
 			xml, err := builder.BuildStemcellDomain("sc-123", "/image.vmdk", "x86_64", driver.Host{Arch: "x86_64", KVM: true})
 			Expect(err).To(BeNil())
 			Expect(xml).To(ContainSubstring("sc-123"))
-			Expect(xml).To(ContainSubstring("/image.vmdk"))
+			Expect(xml).ToNot(ContainSubstring("/image.vmdk"))
+			Expect(xml).ToNot(ContainSubstring("<disk"))
 		})
 
 		It("uses vbox domain type", func() {

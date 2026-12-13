@@ -2,6 +2,8 @@ package stemcell_test
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 
 	. "github.com/onsi/ginkgo"
@@ -98,6 +100,143 @@ var _ = Describe("stemcell.Factory", func() {
 			sc, err := factory.Find(apiv1.NewStemcellCID("sc-abc"))
 			Expect(err).ToNot(HaveOccurred())
 			Expect(sc.ID().AsString()).To(Equal("sc-abc"))
+		})
+	})
+
+	Describe("ImportFromPath (vmdk format)", func() {
+		var (
+			cmds      [][]string
+			uploads   [][2]string
+			infoJSON  string
+			findOut   string
+			localPath string
+			tmpFiles  []string
+		)
+		const dst = "/store/stemcells/sc-uuid-1/image.vmdk"
+		const staging = dst + ".import"
+
+		writeLocal := func(contents []byte) string {
+			f, err := os.CreateTemp("", "stemcell-image")
+			Expect(err).ToNot(HaveOccurred())
+			_, err = f.Write(contents)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(f.Close()).To(Succeed())
+			tmpFiles = append(tmpFiles, f.Name())
+			return f.Name()
+		}
+		info := func(path string, extents ...string) string {
+			var ex []string
+			for _, e := range extents {
+				ex = append(ex, fmt.Sprintf(`{"filename": %q, "format": ""}`, e))
+			}
+			return fmt.Sprintf(`{"filename": %q, "format": "vmdk", "format-specific": {"type": "vmdk", "data": {"create-type": "streamOptimized", "extents": [%s]}}}`,
+				path, strings.Join(ex, ","))
+		}
+		ran := func(cmd ...string) bool {
+			for _, c := range cmds {
+				if strings.Join(c, " ") == strings.Join(cmd, " ") {
+					return true
+				}
+			}
+			return false
+		}
+
+		BeforeEach(func() {
+			builder.DiskImageFormatResult = "vmdk"
+			cmds, uploads = nil, nil
+			findOut = staging + "/image-disk1.vmdk\n"
+			infoJSON = info(staging+"/image-disk1.vmdk", staging+"/image-disk1.vmdk")
+			runner.UploadFunc = func(src, dst string) error {
+				uploads = append(uploads, [2]string{src, dst})
+				return nil
+			}
+			runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
+				cmds = append(cmds, append([]string{name}, args...))
+				switch {
+				case name == "find":
+					return findOut, 0, nil
+				case name == "qemu-img" && args[0] == "info":
+					return infoJSON, 0, nil
+				}
+				return "", 0, nil
+			}
+			fakeFS.CopyFileErr = errors.New("nothing is written on the CPI's machine")
+			// A vSphere stemcell's image: a gzipped tarball of image.ovf and a VMDK.
+			localPath = writeLocal([]byte{0x1f, 0x8b, 0x08, 0x00})
+		})
+
+		AfterEach(func() {
+			for _, f := range tmpFiles {
+				_ = os.Remove(f)
+			}
+			tmpFiles = nil
+		})
+
+		It("unpacks the vSphere stemcell's VMDK on the libvirt host and converts it there", func() {
+			_, err := factory.ImportFromPath(localPath, "")
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(uploads).To(Equal([][2]string{{localPath, staging + "/image.tgz"}}))
+			src := staging + "/image-disk1.vmdk"
+			Expect(ran("tar", "-xzf", staging+"/image.tgz", "-C", staging)).To(BeTrue())
+			Expect(ran("find", staging, "-maxdepth", "1", "-type", "f", "-name", "*.vmdk")).To(BeTrue(), "regular files only, no symlinks")
+			Expect(ran("qemu-img", "info", "--output=json", "-f", "vmdk", src)).To(BeTrue())
+			Expect(ran("qemu-img", "convert", "-f", "vmdk", "-O", "vmdk", src, dst)).To(BeTrue())
+			Expect(ran("chmod", "0644", dst)).To(BeTrue())
+			Expect(ran("rm", "-rf", staging)).To(BeTrue())
+		})
+
+		It("takes an image that is a VMDK as it is", func() {
+			localPath = writeLocal([]byte("KDMV"))
+			infoJSON = info(staging+"/image.vmdk", staging+"/image.vmdk")
+
+			_, err := factory.ImportFromPath(localPath, "")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(uploads).To(Equal([][2]string{{localPath, staging + "/image.vmdk"}}))
+			Expect(ran("qemu-img", "convert", "-f", "vmdk", "-O", "vmdk", staging+"/image.vmdk", dst)).To(BeTrue())
+		})
+
+		It("refuses a VMDK whose extent is another file on the host", func() {
+			infoJSON = info(staging+"/image-disk1.vmdk", "/etc/shadow")
+
+			_, err := factory.ImportFromPath(localPath, "")
+			Expect(err).To(MatchError(ContainSubstring(`reads extent "/etc/shadow" outside its own file`)))
+			for _, c := range cmds {
+				Expect(c[:2]).ToNot(Equal([]string{"qemu-img", "convert"}))
+			}
+		})
+
+		It("refuses a VMDK with a backing file", func() {
+			infoJSON = strings.Replace(info(staging+"/image-disk1.vmdk", staging+"/image-disk1.vmdk"),
+				`"format": "vmdk",`, `"format": "vmdk", "backing-filename": "/etc/shadow",`, 1)
+
+			_, err := factory.ImportFromPath(localPath, "")
+			Expect(err).To(MatchError(ContainSubstring("has a backing file")))
+		})
+
+		It("refuses an image that isn't a VMDK", func() {
+			infoJSON = `{"filename": "x", "format": "qcow2"}`
+
+			_, err := factory.ImportFromPath(localPath, "")
+			Expect(err).To(MatchError(ContainSubstring("not a VMDK")))
+		})
+
+		It("refuses a tarball without exactly one VMDK", func() {
+			findOut = ""
+			_, err := factory.ImportFromPath(localPath, "")
+			Expect(err).To(MatchError(ContainSubstring("Expected one VMDK in the stemcell image (a vSphere stemcell), found 0")))
+
+			findOut = staging + "/a.vmdk\n" + staging + "/b.vmdk\n"
+			_, err = factory.ImportFromPath(localPath, "")
+			Expect(err).To(MatchError(ContainSubstring("found 2")))
+		})
+
+		It("releases the stemcell's VMDK from VirtualBox when the stemcell is deleted", func() {
+			sc, err := factory.Find(apiv1.NewStemcellCID("sc-uuid-1"))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(sc.Delete()).To(Succeed())
+			Expect(ran("VBoxManage", "closemedium", "disk", dst)).To(BeTrue())
+			Expect(ran("rm", "-rf", "/store/stemcells/sc-uuid-1")).To(BeTrue())
 		})
 	})
 

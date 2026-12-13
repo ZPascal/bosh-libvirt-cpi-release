@@ -98,6 +98,15 @@ func (s StemcellImpl) Delete() error {
 		return bosherr.WrapErrorf(err, "Destroying stemcell domain '%s'", s.cid.AsString())
 	}
 
+	// The VMs' differencing root disks registered the VMDK with VirtualBox;
+	// release it before deleting the file. BOSH deletes only stemcells no VM
+	// uses, so no differencing image should keep it open.
+	if s.domBuilder.DiskImageFormat() == "vmdk" {
+		if err := driver.CloseVBoxMedium(s.runner, s.ImagePath()); err != nil {
+			s.logger.Debug("StemcellImpl", "Not closing the stemcell VMDK (no VM used it, or one still does): %s", err)
+		}
+	}
+
 	_, _, err = s.runner.Execute("rm", "-rf", s.path)
 	if err != nil {
 		return bosherr.WrapErrorf(err, "Deleting stemcell '%s'", s.path)

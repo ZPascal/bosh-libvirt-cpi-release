@@ -20,6 +20,11 @@ type FakeDomainBuilder struct {
 
 	DiskImageFormatResult string
 
+	// EphemeralDiskResult is returned by EphemeralDisk. When it is the zero
+	// value, EphemeralDisk returns the layout of the real builder with
+	// DiskImageFormatResult.
+	EphemeralDiskResult driver.EphemeralDiskLayout
+
 	PersistentDiskXMLResult string
 	PersistentDiskXMLErr    error
 	PersistentDiskXMLArgs   []string // imagePath, format, target, serial of the last call
@@ -44,6 +49,22 @@ func (b *FakeDomainBuilder) CheckGuestArch(arch string, host driver.Host) error 
 }
 
 func (b *FakeDomainBuilder) DiskImageFormat() string { return b.DiskImageFormatResult }
+
+func (b *FakeDomainBuilder) EphemeralDisk() driver.EphemeralDiskLayout {
+	if b.EphemeralDiskResult != (driver.EphemeralDiskLayout{}) {
+		return b.EphemeralDiskResult
+	}
+	switch b.DiskImageFormatResult {
+	case "dir":
+		return driver.EphemeralDiskLayout{ImageFormat: "qcow2"}
+	case "ext4":
+		return driver.EphemeralDiskLayout{ImageFormat: "qcow2", Hint: "/dev/vdb"}
+	case "vmdk":
+		return driver.EphemeralDiskLayout{ImageFormat: "vmdk", Hint: "1"}
+	default:
+		return driver.EphemeralDiskLayout{ImageFormat: "qcow2", HostPathHint: true}
+	}
+}
 
 func (b *FakeDomainBuilder) BuildPersistentDiskXML(imagePath, format, target, serial string) (string, error) {
 	b.PersistentDiskXMLArgs = []string{imagePath, format, target, serial}

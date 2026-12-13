@@ -1,0 +1,6 @@
+---
+# Placeholder: no modifications needed for local VirtualBox create-env.
+# The bootstrap CPI (cloud_provider) reaches libvirt over SSH at libvirt_host
+# like the deployed director's CPI does, so both drive the same (root's)
+# VirtualBox.
+[]

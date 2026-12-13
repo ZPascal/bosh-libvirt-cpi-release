@@ -40,6 +40,13 @@ properties:
       Required when host is set. Used to verify the remote host identity.
     default: ""
 
+  network:
+    description: >
+      Network the VMs' interface is attached to. For QEMU and LXC a libvirt
+      network; for VirtualBox a host-only interface (e.g. vboxnet0), which is
+      what libvirt's vbox driver attaches <interface type='network'> to.
+    default: "default"
+
   store_dir:
     description: >
       Directory on the libvirt host used to store stemcells, disks, and VM metadata.
