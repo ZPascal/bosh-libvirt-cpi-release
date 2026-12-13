@@ -11,6 +11,9 @@ type FakeStemcell struct {
 
 	ImagePathResult string
 
+	ArchitectureResult string // "" = not recorded (the host's)
+	ArchitectureErr    error
+
 	ExistsResult bool
 	ExistsErr    error
 	DeleteErr    error
@@ -26,3 +29,7 @@ func (s *FakeStemcell) ID() apiv1.StemcellCID { return s.cid }
 func (s *FakeStemcell) ImagePath() string     { return s.ImagePathResult }
 func (s *FakeStemcell) Exists() (bool, error) { return s.ExistsResult, s.ExistsErr }
 func (s *FakeStemcell) Delete() error         { return s.DeleteErr }
+
+func (s *FakeStemcell) Architecture() (string, error) {
+	return s.ArchitectureResult, s.ArchitectureErr
+}

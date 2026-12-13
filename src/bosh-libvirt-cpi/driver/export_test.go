@@ -7,3 +7,6 @@ var (
 	DomainHasTarget   = domainHasTarget
 	DomainDiskTargets = domainDiskTargets
 )
+
+// FreePCIeRootPorts exposes freePCIeRootPorts to the external test package.
+var FreePCIeRootPorts = freePCIeRootPorts

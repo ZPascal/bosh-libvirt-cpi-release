@@ -20,10 +20,17 @@ type Driver interface {
 	DetachDevice(id, xml string) error
 	// DiskTargets returns the target devs (e.g. "vdc") of the domain's disks.
 	DiskTargets(id string) ([]string, error)
+	// HotplugSlots returns how many more devices the domain can hot-plug, or
+	// -1 when its machine doesn't limit that by PCIe root ports.
+	HotplugSlots(id string) (int, error)
 
 	// Storage
 	CreateStorageVol(poolName, volName string, sizeMB int) (string, error)
 	DeleteStorageVol(poolName, volName string) error
+
+	// Host: the libvirt host's capabilities (CPU architecture, KVM, QEMU
+	// emulators, libvirt version), which decide how a guest architecture runs.
+	Host() (Host, error)
 
 	// Error helpers
 	IsMissingDomainErr(err error) bool

@@ -12,6 +12,7 @@ import (
 	boshlog "github.com/cloudfoundry/bosh-utils/logger"
 
 	"bosh-libvirt-cpi/driver"
+	itest "bosh-libvirt-cpi/integrationtest"
 	libvirt "libvirt.org/go/libvirt"
 )
 
@@ -25,18 +26,18 @@ var _ = Describe("LibvirtDriver (integration)", func() {
 	BeforeEach(func() {
 		uri = os.Getenv("LIBVIRT_URI")
 		if uri == "" {
-			Skip("LIBVIRT_URI not set")
+			itest.SkipUnlessLibvirtRequired("LIBVIRT_URI not set")
 		}
 
 		var err error
 		conn, err = libvirt.NewConnect(uri)
 		if err != nil {
-			Skip("libvirt connection unavailable: " + err.Error())
+			itest.SkipUnlessLibvirtRequired("libvirt connection unavailable: " + err.Error())
 		}
 
 		logger := boshlog.NewWriterLogger(boshlog.LevelDebug, os.Stderr)
 		libvirtConn := driver.NewLibvirtConnImpl(conn)
-		d = driver.NewLibvirtDriver(libvirtConn, domBuilderFromEnv(), logger)
+		d = driver.NewLibvirtDriver(libvirtConn, itest.DomBuilderFromEnv(), logger)
 	})
 
 	AfterEach(func() {

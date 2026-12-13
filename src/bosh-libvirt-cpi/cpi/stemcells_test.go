@@ -1,6 +1,7 @@
 package cpi_test
 
 import (
+	"encoding/json"
 	"errors"
 
 	. "github.com/onsi/ginkgo"
@@ -34,6 +35,41 @@ var _ = Describe("Stemcells", func() {
 			Expect(err).ToNot(HaveOccurred())
 			Expect(cid.AsString()).To(Equal("sc-123"))
 			Expect(importer.ImportFromPathArg).To(Equal("/path/to/image"))
+		})
+
+		It("passes the stemcell's architecture from its cloud properties", func() {
+			importer.ImportResult = stemcellfakes.NewFakeStemcell("sc-arm")
+			for props, want := range map[string]string{
+				`{"architecture":"arm64"}`:   "aarch64",
+				`{"architecture":"aarch64"}`: "aarch64",
+				`{"architecture":"x86_64"}`:  "x86_64",
+				`{"architecture":"amd64"}`:   "x86_64",
+				`{}`:                         "",
+				`null`:                       "",
+			} {
+				_, err := stemcells.CreateStemcell("/path/to/image", apiv1.CloudPropsImpl{RawMessage: json.RawMessage(props)})
+				Expect(err).ToNot(HaveOccurred(), props)
+				Expect(importer.ImportFromPathArch).To(Equal(want), props)
+			}
+
+			_, err := stemcells.CreateStemcell("/path/to/image", apiv1.CloudPropsImpl{})
+			Expect(err).ToNot(HaveOccurred(), "no cloud_properties")
+			Expect(importer.ImportFromPathArch).To(Equal(""))
+		})
+
+		It("rejects architectures it can't run and unparsable cloud properties", func() {
+			importer.ImportResult = stemcellfakes.NewFakeStemcell("sc-x")
+			for props, want := range map[string]string{
+				`{"architecture":"ppc64le"}`: "unsupported stemcell architecture",
+				`{"architecture":"armv8"}`:   "unsupported stemcell architecture",
+				`{"architecture":42}`:        "Parsing stemcell cloud properties",
+				`not json`:                   "Parsing stemcell cloud properties",
+			} {
+				importer.ImportFromPathArg = ""
+				_, err := stemcells.CreateStemcell("/path/to/image", apiv1.CloudPropsImpl{RawMessage: json.RawMessage(props)})
+				Expect(err).To(MatchError(ContainSubstring(want)), props)
+				Expect(importer.ImportFromPathArg).To(BeEmpty(), "nothing imported for %s", props)
+			}
 		})
 
 		It("returns error when import fails", func() {

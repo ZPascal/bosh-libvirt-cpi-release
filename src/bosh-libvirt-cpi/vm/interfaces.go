@@ -38,7 +38,7 @@ type VM interface {
 
 	DiskIDs() ([]apiv1.DiskCID, error)
 	AttachDisk(bdisk.Disk) (apiv1.DiskHint, error)
-	AttachEphemeralDisk(bdisk.Disk) error
+	AttachEphemeralDisk(bdisk.Disk, apiv1.DiskHint) error
 	DetachDisk(bdisk.Disk) error
 }
 

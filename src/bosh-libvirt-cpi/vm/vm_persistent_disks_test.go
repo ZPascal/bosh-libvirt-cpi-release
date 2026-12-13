@@ -2,6 +2,7 @@ package vm_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -160,6 +161,37 @@ var _ = Describe("VMImpl persistent disks (hot-plug)", func() {
 		_, err = vmImpl.AttachDisk(newDisk("disk-fedcba9876543210-1111"))
 		Expect(err).ToNot(HaveOccurred())
 		Expect(builder.PersistentDiskXMLArgs[2]).To(Equal("vdd"))
+	})
+
+	It("fails with a clear error when the domain has no free PCIe root port (aarch64)", func() {
+		none := 0
+		drv.HotplugSlotsResult = &none
+		_, err := vmImpl.AttachDisk(newDisk(diskCID))
+		Expect(err).To(MatchError(ContainSubstring("No room for another persistent disk")))
+		Expect(drv.AttachDeviceCalls).To(BeEmpty(), "libvirt never asked")
+		ids, err := vmImpl.DiskIDs()
+		Expect(err).ToNot(HaveOccurred())
+		Expect(ids).To(BeEmpty(), "no target reserved")
+	})
+
+	It("attaches while the domain has a free root port, or isn't limited by them", func() {
+		one := 1
+		drv.HotplugSlotsResult = &one
+		_, err := vmImpl.AttachDisk(newDisk(diskCID))
+		Expect(err).ToNot(HaveOccurred())
+
+		drv.HotplugSlotsResult = nil // -1: an x86_64 pc machine
+		for i := 0; i < 10; i++ {
+			_, err := vmImpl.AttachDisk(newDisk(fmt.Sprintf("disk-%02d", i)))
+			Expect(err).ToNot(HaveOccurred())
+		}
+	})
+
+	It("fails the attach when the free hot-plug slots can't be counted", func() {
+		drv.HotplugSlotsErr = errors.New("connection lost")
+		_, err := vmImpl.AttachDisk(newDisk(diskCID))
+		Expect(err).To(MatchError(ContainSubstring("hot-plug slots")))
+		Expect(drv.AttachDeviceCalls).To(BeEmpty())
 	})
 
 	It("reuses vdc after the first disk was detached", func() {

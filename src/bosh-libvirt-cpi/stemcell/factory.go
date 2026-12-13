@@ -2,7 +2,6 @@ package stemcell
 
 import (
 	"compress/gzip"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -81,7 +80,19 @@ func NewFactory(
 	}
 }
 
-func (f Factory) ImportFromPath(imagePath string) (Stemcell, error) {
+// ImportFromPath imports the stemcell for guest architecture arch (as
+// driver.NormalizeArch returns it; empty = the libvirt host's). A backend that
+// can't run arch fails before anything is uploaded.
+func (f Factory) ImportFromPath(imagePath, arch string) (Stemcell, error) {
+	host, err := f.driver.Host()
+	if err != nil {
+		return nil, bosherr.WrapError(err, "Reading the libvirt host's capabilities")
+	}
+	arch, err = driver.CheckGuestArch(f.domBuilder, arch, host)
+	if err != nil {
+		return nil, bosherr.WrapError(err, "Checking the stemcell's architecture")
+	}
+
 	id, err := f.uuidGen.Generate()
 	if err != nil {
 		return nil, bosherr.WrapError(err, "Generating stemcell id")
@@ -98,7 +109,18 @@ func (f Factory) ImportFromPath(imagePath string) (Stemcell, error) {
 
 	stemcell := f.newStemcell(apiv1.NewStemcellCID(id))
 
-	err = stemcell.Prepare()
+	// Record it where the runner reads it back: for formats upload() copies
+	// on the CPI's own filesystem, the stemcell dir may not exist on an SSH
+	// runner's host yet.
+	if _, _, err = f.runner.Execute("mkdir", "-p", stemcellPath); err == nil {
+		err = f.runner.Put(filepath.Join(stemcellPath, architectureFile), []byte(arch))
+	}
+	if err != nil {
+		f.cleanUpPartialImport(stemcell)
+		return nil, bosherr.WrapErrorf(err, "Recording stemcell architecture")
+	}
+
+	err = stemcell.Prepare(arch, host)
 	if err != nil {
 		f.cleanUpPartialImport(stemcell)
 		return nil, bosherr.WrapErrorf(err, "Preparing stemcell")
@@ -269,9 +291,9 @@ func (f Factory) cleanUpPartialImport(stemcell StemcellImpl) {
 	}
 }
 
-// maxDecompressedImageSize caps the size of a decompressed stemcell image to
-// guard against decompression bombs.
-const maxDecompressedImageSize int64 = 64 << 30 // 64 GiB
+// maxStemcellBytes caps the size of a decompressed stemcell image to guard
+// against decompression bombs.
+const maxStemcellBytes = 64 << 30 // 64 GiB
 
 // decompressOrCopy writes src to dst, decompressing gzip if detected.
 func decompressOrCopy(src, dst string) error {
@@ -302,20 +324,25 @@ func decompressOrCopy(src, dst string) error {
 		if _, err = in.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		_, err = io.Copy(out, in)
+		err = copyLimited(out, in, maxStemcellBytes)
 		return err
 	}
 	defer gr.Close() //nolint:errcheck
-	// Copy at most one byte past the limit so oversized input is detectable.
-	var n int64
-	n, err = io.CopyN(out, gr, maxDecompressedImageSize+1)
-	if errors.Is(err, io.EOF) {
-		err = nil
-	}
-	if err == nil && n > maxDecompressedImageSize {
-		err = fmt.Errorf("decompressed image exceeds maximum size of %d bytes", maxDecompressedImageSize)
-	}
+	err = copyLimited(out, gr, maxStemcellBytes)
 	return err
+}
+
+// copyLimited copies src to dst and fails if src holds more than limit bytes,
+// instead of silently truncating the image the way io.LimitReader alone would.
+func copyLimited(dst io.Writer, src io.Reader, limit int64) error {
+	n, err := io.Copy(dst, io.LimitReader(src, limit+1)) // #nosec G110 — limited to limit+1 bytes
+	if err != nil {
+		return err
+	}
+	if n > limit {
+		return fmt.Errorf("stemcell image exceeds the %d byte limit", limit)
+	}
+	return nil
 }
 
 // isSSHRunner reports whether r routes commands to a remote host over SSH.

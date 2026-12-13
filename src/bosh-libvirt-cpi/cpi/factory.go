@@ -1,8 +1,6 @@
 package cpi
 
 import (
-	"net/url"
-
 	apiv1 "github.com/cloudfoundry/bosh-cpi-go/apiv1"
 	boshcmd "github.com/cloudfoundry/bosh-utils/fileutil"
 	boshlog "github.com/cloudfoundry/bosh-utils/logger"
@@ -85,22 +83,7 @@ func (f Factory) New(ctx apiv1.CallContext) (apiv1.CPI, error) {
 
 	runner := driver.NewExpandingPathRunner(rawRunner)
 
-	u, _ := url.Parse(f.opts.BackendURI) // already validated in Validate()
-	var domBuilder driver.DomainBuilder
-	switch u.Scheme {
-	case "vbox":
-		domBuilder = domains.VBoxDomainBuilder{}
-	case "lxc":
-		domBuilder = domains.LXCDomainBuilder{}
-	default: // "qemu"
-		// Use QEMUKernelDomainBuilder when the URI carries ?kernel=1 to enable
-		// direct-kernel boot with an ext4 rootfs (for CI without a bootable disk).
-		if u.Query().Get("kernel") != "" {
-			domBuilder = domains.QEMUKernelDomainBuilder{}
-		} else {
-			domBuilder = domains.QEMUDomainBuilder{}
-		}
-	}
+	domBuilder := domains.ForURI(f.opts.BackendURI) // URI validated in Validate()
 
 	var libvirtConn driver.LibvirtConn
 	if f.libvirtConn != nil {
