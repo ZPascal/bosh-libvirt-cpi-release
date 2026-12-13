@@ -1,0 +1,131 @@
+# Temporary probe: can a GitHub-hosted runner run VirtualBox VMs at all?
+# Checks the three blockers for a VBox E2E job: building the vboxdrv kernel
+# module for the runner's kernel, KVM holding VT-x/AMD-V, and nested
+# virtualization. Lives on probe/vbox-hosted-runner only; delete afterwards.
+name: VBox hosted-runner probe
+
+on:
+  push:
+    branches: [probe/vbox-hosted-runner]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: VBox probe (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04]
+
+    steps:
+    - name: Host facts
+      run: |
+        set -x
+        grep -E '^(PRETTY_NAME|VERSION_CODENAME)=' /etc/os-release
+        uname -r
+        grep -m1 -owE 'vmx|svm' /proc/cpuinfo || echo "no vmx/svm CPU flag"
+        ls -l /dev/kvm || true
+        lsmod | grep -E '^kvm' || echo "kvm modules not loaded"
+        cat /sys/module/kvm_intel/parameters/nested 2>/dev/null || cat /sys/module/kvm_amd/parameters/nested 2>/dev/null || true
+        mokutil --sb-state 2>/dev/null || echo "mokutil: no Secure Boot info"
+        apt-cache policy virtualbox virtualbox-dkms "linux-headers-$(uname -r)" | head -30
+
+    - name: Install VirtualBox (Ubuntu archive)
+      id: distro
+      continue-on-error: true
+      run: |
+        set -x
+        sudo apt-get update -qq
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-headers-$(uname -r)" virtualbox virtualbox-dkms 2>&1 | tail -40
+        dkms status || true
+        for f in /var/lib/dkms/virtualbox/*/build/make.log; do
+          [ -f "$f" ] && { echo "== $f"; tail -60 "$f"; }
+        done
+        sudo modprobe -a vboxdrv vboxnetflt vboxnetadp
+        lsmod | grep vbox
+        VBoxManage --version
+
+    - name: Install VirtualBox (Oracle repository)
+      id: oracle
+      if: steps.distro.outcome != 'success'
+      continue-on-error: true
+      run: |
+        set -x
+        sudo DEBIAN_FRONTEND=noninteractive apt-get remove -y --purge virtualbox virtualbox-dkms 'virtualbox-*' || true
+        wget -qO- https://www.virtualbox.org/download/oracle_vbox_2016.asc \
+          | sudo gpg --dearmor --yes -o /usr/share/keyrings/oracle-virtualbox-2016.gpg
+        codename=$(. /etc/os-release; echo "$VERSION_CODENAME")
+        for c in "$codename" noble; do
+          echo "deb [arch=amd64 signed-by=/usr/share/keyrings/oracle-virtualbox-2016.gpg] https://download.virtualbox.org/virtualbox/debian $c contrib" \
+            | sudo tee /etc/apt/sources.list.d/virtualbox.list
+          if sudo apt-get update -qq; then echo "using Oracle repo for $c"; break; fi
+        done
+        pkg=$(apt-cache search --names-only '^virtualbox-[0-9.]+$' | awk '{print $1}' | sort -V | tail -1)
+        echo "installing $pkg"
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y "linux-headers-$(uname -r)" "$pkg" 2>&1 | tail -40
+        sudo /sbin/vboxconfig 2>&1 | tail -30 || true
+        sudo tail -60 /var/log/vbox-setup.log 2>/dev/null || true
+        sudo modprobe -a vboxdrv vboxnetflt vboxnetadp
+        lsmod | grep vbox
+        VBoxManage --version
+
+    - name: Start a VM with KVM loaded
+      id: withkvm
+      if: steps.distro.outcome == 'success' || steps.oracle.outcome == 'success'
+      continue-on-error: true
+      run: |
+        name="probe-${GITHUB_RUN_ID}-$RANDOM"
+        VBoxManage createvm --name "$name" --ostype Linux_64 --register
+        VBoxManage modifyvm "$name" --memory 128 --boot1 none --boot2 none --boot3 none --boot4 none
+        rc=0
+        VBoxManage startvm "$name" --type headless || rc=$?
+        sleep 15
+        state=$(VBoxManage showvminfo "$name" --machinereadable | sed -n 's/^VMState="\(.*\)"/\1/p')
+        echo "startvm rc=$rc VMState=$state"
+        grep -hE 'VERR_|HM: |NEM: |VT-x|AMD-V' "$HOME/VirtualBox VMs/$name/Logs/VBox.log" 2>/dev/null | head -25 || true
+        VBoxManage controlvm "$name" poweroff 2>/dev/null || true
+        sleep 3
+        VBoxManage unregistervm "$name" --delete || true
+        [ "$rc" -eq 0 ] && [ "$state" = running ]
+
+    - name: Unload KVM
+      if: steps.withkvm.outcome == 'failure'
+      run: |
+        sudo modprobe -r kvm_intel kvm_amd kvm || true
+        lsmod | grep -E '^kvm' || echo "kvm modules unloaded"
+
+    - name: Start a VM with KVM unloaded
+      id: nokvm
+      if: steps.withkvm.outcome == 'failure'
+      continue-on-error: true
+      run: |
+        name="probe-${GITHUB_RUN_ID}-$RANDOM"
+        VBoxManage createvm --name "$name" --ostype Linux_64 --register
+        VBoxManage modifyvm "$name" --memory 128 --boot1 none --boot2 none --boot3 none --boot4 none
+        rc=0
+        VBoxManage startvm "$name" --type headless || rc=$?
+        sleep 15
+        state=$(VBoxManage showvminfo "$name" --machinereadable | sed -n 's/^VMState="\(.*\)"/\1/p')
+        echo "startvm rc=$rc VMState=$state"
+        grep -hE 'VERR_|HM: |NEM: |VT-x|AMD-V' "$HOME/VirtualBox VMs/$name/Logs/VBox.log" 2>/dev/null | head -25 || true
+        VBoxManage controlvm "$name" poweroff 2>/dev/null || true
+        sleep 3
+        VBoxManage unregistervm "$name" --delete || true
+        [ "$rc" -eq 0 ] && [ "$state" = running ]
+
+    - name: Summary
+      if: always()
+      run: |
+        {
+          echo "### VirtualBox on \`${{ matrix.os }}\` (kernel \`$(uname -r)\`)"
+          echo "| check | outcome |"
+          echo "|---|---|"
+          echo "| install + modprobe (Ubuntu archive) | ${{ steps.distro.outcome }} |"
+          echo "| install + modprobe (Oracle repo) | ${{ steps.oracle.outcome || 'not tried' }} |"
+          echo "| VM runs with KVM loaded | ${{ steps.withkvm.outcome || 'not tried' }} |"
+          echo "| VM runs with KVM unloaded | ${{ steps.nokvm.outcome || 'not tried' }} |"
+        } | tee -a "$GITHUB_STEP_SUMMARY"
