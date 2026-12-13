@@ -50,6 +50,15 @@ type FakeDriver struct {
 	DiskTargetsResult []string
 	DiskTargetsErr    error
 
+	// HotplugSlotsResult is returned by HotplugSlots; nil means -1 (no
+	// root-port limit).
+	HotplugSlotsResult *int
+	HotplugSlotsErr    error
+
+	HostResult driver.Host // zero = an x86_64 KVM host
+	HostErr    error
+	HostCalls  int
+
 	IsMissingDomainErrInput  error
 	IsMissingDomainErrResult bool
 }
@@ -70,6 +79,13 @@ func (d *FakeDriver) AttachDevice(id, xml string) error {
 func (d *FakeDriver) DetachDevice(id, xml string) error {
 	d.DetachDeviceCalls = append(d.DetachDeviceCalls, DeviceCall{ID: id, XML: xml})
 	return d.DetachDeviceErr
+}
+
+func (d *FakeDriver) HotplugSlots(id string) (int, error) {
+	if d.HotplugSlotsResult == nil {
+		return -1, d.HotplugSlotsErr
+	}
+	return *d.HotplugSlotsResult, d.HotplugSlotsErr
 }
 
 func (d *FakeDriver) DiskTargets(id string) ([]string, error) {
@@ -135,4 +151,9 @@ func (d *FakeDriver) DeleteStorageVol(poolName, volName string) error {
 func (d *FakeDriver) IsMissingDomainErr(err error) bool {
 	d.IsMissingDomainErrInput = err
 	return d.IsMissingDomainErrResult
+}
+
+func (d *FakeDriver) Host() (driver.Host, error) {
+	d.HostCalls++
+	return d.HostResult.Resolved(), d.HostErr
 }

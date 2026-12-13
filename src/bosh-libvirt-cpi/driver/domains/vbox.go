@@ -39,7 +39,11 @@ func (b VBoxDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
 	return xml, nil
 }
 
-func (b VBoxDomainBuilder) BuildStemcellDomain(id string, imagePath string) (string, error) {
+func (b VBoxDomainBuilder) CheckGuestArch(arch string, host driver.Host) error {
+	return nativeArchOnly("VirtualBox", arch, host)
+}
+
+func (b VBoxDomainBuilder) BuildStemcellDomain(id, imagePath, _ string, _ driver.Host) (string, error) {
 	xml := fmt.Sprintf(`<domain type='vbox'>
   <name>%s</name>
   <memory unit='KiB'>524288</memory>

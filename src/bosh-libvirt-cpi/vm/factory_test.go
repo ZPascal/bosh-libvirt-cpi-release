@@ -14,6 +14,7 @@ import (
 	boshlog "github.com/cloudfoundry/bosh-utils/logger"
 
 	bdisk "bosh-libvirt-cpi/disk"
+	"bosh-libvirt-cpi/driver"
 	driverfakes "bosh-libvirt-cpi/driver/fakes"
 	stemcellfakes "bosh-libvirt-cpi/stemcell/fakes"
 	"bosh-libvirt-cpi/vm"
@@ -216,6 +217,26 @@ var _ = Describe("vm.Factory", func() {
 		})
 	})
 
+	Describe("Create (LXC dir branch)", func() {
+		BeforeEach(func() {
+			builder.DiskImageFormatResult = "dir"
+			stemcell.ImagePathResult = filepath.Join(tmpDir, "stemcells", "sc-1")
+		})
+
+		It("gives the agent no ephemeral disk, not the host image path", func() {
+			// An LXC guest has no ephemeral block device, and the image path on
+			// the host doesn't exist inside it. An agent with virtio resolution
+			// looks that path up at bootstrap: v2.824.0 waits 30s, newer agents
+			// wait 60s and then abort bootstrap. An empty hint means "no
+			// ephemeral disk", so /var/vcap/data stays on the rootfs.
+			_, err := factory.Create(apiv1.NewAgentID("agent-1"), stemcell, cloudProps, apiv1.Networks{}, apiv1.NewVMEnv(nil))
+			Expect(err).ToNot(HaveOccurred())
+			env := string(runner.PutContents[filepath.Join(tmpDir, "vms/vm-uuid-vm-1/rootfs/var/vcap/bosh/warden-cpi-agent-env.json")])
+			Expect(env).To(ContainSubstring(`"ephemeral":""`))
+			Expect(env).ToNot(ContainSubstring(filepath.Join(tmpDir, "disks")))
+		})
+	})
+
 	Describe("Create (ext4 branch)", func() {
 		var ext4Builder *driverfakes.FakeDomainBuilder
 
@@ -260,6 +281,118 @@ var _ = Describe("vm.Factory", func() {
 			)
 			Expect(err).To(HaveOccurred())
 			Expect(err.Error()).To(ContainSubstring("Mounting ext4 for VM injection"))
+		})
+
+		Describe("guest architecture", func() {
+			createVM := func() error {
+				stemcellImg := filepath.Join(tmpDir, "stemcell.img")
+				_ = os.WriteFile(stemcellImg, []byte("fake"), 0644)
+				stemcell.ImagePathResult = stemcellImg
+				_, err := factory.Create(apiv1.NewAgentID("agent-1"), stemcell, cloudProps, apiv1.Networks{}, apiv1.NewVMEnv(nil))
+				return err
+			}
+
+			// commands records every runner command; ephemeral disks are created
+			// with qemu-img and removed with rm -rf.
+			var commands []string
+			BeforeEach(func() {
+				commands = nil
+				runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
+					commands = append(commands, strings.Join(append([]string{name}, args...), " "))
+					return "", 0, nil
+				}
+			})
+			AfterEach(func() { runner.ExecuteFunc = nil })
+			ran := func(prefix string) bool {
+				for _, c := range commands {
+					if strings.HasPrefix(c, prefix) {
+						return true
+					}
+				}
+				return false
+			}
+
+			It("builds the domain for the stemcell's architecture on the libvirt host", func() {
+				stemcell.ArchitectureResult = "aarch64"
+				drv.HostResult = driver.Host{Arch: "x86_64", KVM: true}
+				Expect(createVM()).To(Succeed())
+				Expect(ext4Builder.CheckGuestArchCalls).To(Equal([]string{"aarch64"}))
+				Expect(ext4Builder.BuildDomainProps.Arch).To(Equal("aarch64"))
+				Expect(ext4Builder.BuildDomainProps.Host).To(Equal(driver.Host{Arch: "x86_64", KVM: true}))
+			})
+
+			It("runs a stemcell that doesn't record its architecture on the host's", func() {
+				drv.HostResult = driver.Host{Arch: "aarch64", KVM: true}
+				Expect(createVM()).To(Succeed())
+				Expect(ext4Builder.BuildDomainProps.Arch).To(Equal("aarch64"))
+			})
+
+			It("keeps x86_64 stemcells on x86_64", func() {
+				stemcell.ArchitectureResult = "x86_64"
+				Expect(createVM()).To(Succeed())
+				Expect(ext4Builder.BuildDomainProps.Arch).To(Equal("x86_64"))
+			})
+
+			It("rejects an architecture the backend can't run before creating any disk", func() {
+				ext4Builder.CheckGuestArchErr = errors.New("LXC can't run aarch64 stemcells on an x86_64 host")
+				err := createVM()
+				Expect(err).To(MatchError(ContainSubstring("can't run aarch64 stemcells")))
+				Expect(ran("qemu-img create")).To(BeFalse(), "no ephemeral disk: %v", commands)
+				Expect(ran("mkdir")).To(BeFalse(), "nothing created: %v", commands)
+				Expect(drv.DefineDomainXML).To(BeEmpty())
+			})
+
+			It("fails before creating any disk when the host can't be read", func() {
+				drv.HostErr = errors.New("connection lost")
+				err := createVM()
+				Expect(err).To(MatchError(ContainSubstring("libvirt host")))
+				Expect(ran("qemu-img create")).To(BeFalse())
+				Expect(drv.DefineDomainXML).To(BeEmpty())
+			})
+
+			It("fails before creating any disk when the stemcell architecture can't be read", func() {
+				stemcell.ArchitectureErr = errors.New("ssh: session failed")
+				err := createVM()
+				Expect(err).To(MatchError(ContainSubstring("stemcell architecture")))
+				Expect(ran("qemu-img create")).To(BeFalse())
+				Expect(drv.DefineDomainXML).To(BeEmpty())
+			})
+
+			It("says the architecture was assumed when the stemcell doesn't declare one", func() {
+				drv.HostResult = driver.Host{Arch: "aarch64", KVM: true}
+				ext4Builder.CheckGuestArchErr = errors.New("aarch64 stemcells need the QEMU kernel-boot backend")
+				err := createVM()
+				Expect(err).To(MatchError(ContainSubstring("doesn't declare its architecture, so the libvirt host's aarch64 was assumed")))
+			})
+
+			It("keeps the agent's ephemeral disk hint the guest device, not the host image path", func() {
+				Expect(createVM()).To(Succeed())
+				env := string(runner.PutContents[filepath.Join(tmpDir, "vms", "vm-uuid-vm-1", "env.json")])
+				Expect(env).To(ContainSubstring(`"/dev/vdb"`))
+				Expect(env).ToNot(ContainSubstring(filepath.Join(tmpDir, "disks")))
+			})
+
+			It("keeps the ephemeral disk when the half-created VM can't be removed", func() {
+				ext4Builder.BuildDomainErr = errors.New("build failed")
+				vmDir := filepath.Join(tmpDir, "vms", "vm-uuid-vm-1")
+				runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
+					cmd := strings.Join(append([]string{name}, args...), " ")
+					commands = append(commands, cmd)
+					if cmd == "rm -rf "+vmDir {
+						return "", 1, errors.New("device busy")
+					}
+					return "", 0, nil
+				}
+				Expect(createVM()).To(MatchError(ContainSubstring("Building domain XML")))
+				Expect(ran("rm -rf "+filepath.Join(tmpDir, "disks"))).To(BeFalse(), "a domain that may still exist keeps its disk: %v", commands)
+			})
+
+			It("removes the ephemeral disk when a later step fails", func() {
+				ext4Builder.BuildDomainErr = errors.New("build failed")
+				Expect(createVM()).To(MatchError(ContainSubstring("Building domain XML")))
+				Expect(ran("qemu-img create")).To(BeTrue())
+				Expect(ran("rm -rf "+filepath.Join(tmpDir, "disks", "disk-disk-uuid-1"))).To(BeTrue(), "ephemeral disk removed: %v", commands)
+			})
 		})
 
 		Describe("guest config for hot-plugged persistent disks", func() {

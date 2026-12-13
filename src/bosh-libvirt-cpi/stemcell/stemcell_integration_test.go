@@ -16,11 +16,13 @@ import (
 	libvirt "libvirt.org/go/libvirt"
 
 	"bosh-libvirt-cpi/driver"
+	itest "bosh-libvirt-cpi/integrationtest"
 	"bosh-libvirt-cpi/stemcell"
 )
 
 var _ = Describe("Stemcell (integration)", func() {
 	var (
+		d       driver.Driver
 		factory stemcell.Factory
 		conn    *libvirt.Connect
 		tmpDir  string
@@ -30,18 +32,18 @@ var _ = Describe("Stemcell (integration)", func() {
 	BeforeEach(func() {
 		uri := os.Getenv("LIBVIRT_URI")
 		if uri == "" {
-			Skip("LIBVIRT_URI not set")
+			itest.SkipUnlessLibvirtRequired("LIBVIRT_URI not set")
 		}
 
 		stemcellPath := os.Getenv("STEMCELL_PATH")
 		if stemcellPath == "" {
-			Skip("STEMCELL_PATH not set - provide path to a BOSH stemcell tarball")
+			itest.SkipUnlessStemcellRequired("STEMCELL_PATH not set - provide path to a BOSH stemcell tarball")
 		}
 
 		var err error
 		conn, err = libvirt.NewConnect(uri)
 		if err != nil {
-			Skip("libvirt connection unavailable: " + err.Error())
+			itest.SkipUnlessLibvirtRequired("libvirt connection unavailable: " + err.Error())
 		}
 
 		logger = boshlog.NewWriterLogger(boshlog.LevelDebug, os.Stderr)
@@ -56,8 +58,8 @@ var _ = Describe("Stemcell (integration)", func() {
 		Expect(err).ToNot(HaveOccurred())
 
 		libvirtConn := driver.NewLibvirtConnImpl(conn)
-		domBuilder := domBuilderFromEnv()
-		d := driver.NewLibvirtDriver(libvirtConn, domBuilder, logger)
+		domBuilder := itest.DomBuilderFromEnv()
+		d = driver.NewLibvirtDriver(libvirtConn, domBuilder, logger)
 
 		opts := stemcell.FactoryOpts{DirPath: tmpDir}
 		factory = stemcell.NewFactory(opts, d, domBuilder, runner, fs, uuidGen, compressor, logger)
@@ -73,19 +75,18 @@ var _ = Describe("Stemcell (integration)", func() {
 	})
 
 	It("imports a stemcell tarball and creates a domain, then deletes it", func() {
-		stemcellPath := os.Getenv("STEMCELL_PATH")
-
-		sc, err := factory.ImportFromPath(stemcellPath)
+		sc, err := factory.ImportFromPath(itest.StemcellForImport(tmpDir), itest.StemcellArchFromEnv())
 		Expect(err).ToNot(HaveOccurred())
 		Expect(sc).ToNot(BeNil())
 		Expect(sc.ID().AsString()).To(HavePrefix("sc-"))
+		Expect(sc.Architecture()).To(Equal(itest.ExpectedGuestArch(d)))
 
 		exists, err := sc.Exists()
 		Expect(err).ToNot(HaveOccurred())
 		Expect(exists).To(BeTrue())
 
 		imagePath := sc.ImagePath()
-		Expect(imagePath).To(HaveSuffix(".qcow2"))
+		Expect(imagePath).To(HaveSuffix("image." + itest.DomBuilderFromEnv().DiskImageFormat()))
 		Expect(filepath.Dir(imagePath)).To(Equal(filepath.Join(tmpDir, sc.ID().AsString())))
 
 		err = sc.Delete()

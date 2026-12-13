@@ -271,6 +271,22 @@ func (d LibvirtDriver) DiskTargets(id string) ([]string, error) {
 	return targets, err
 }
 
+// HotplugSlots returns how many more devices the live domain can hot-plug
+// into a free PCIe root port, or -1 when it has no root ports (an x86_64 "pc"
+// machine hot-plugs into its conventional PCI bus without that limit).
+func (d LibvirtDriver) HotplugSlots(id string) (int, error) {
+	slots := -1
+	err := d.withDomain(id, func(dom *libvirt.Domain) error {
+		domXML, err := dom.GetXMLDesc(0)
+		if err != nil {
+			return err
+		}
+		slots, err = freePCIeRootPorts(domXML)
+		return err
+	})
+	return slots, err
+}
+
 // waitForDiskRemoval polls the live domain until the guest has released the
 // disk at target, so the image can be attached elsewhere right away (QEMU
 // holds a write lock on it until then).
@@ -334,6 +350,25 @@ func (d LibvirtDriver) DeleteStorageVol(poolName, volName string) error {
 	}
 	defer vol.Free() //nolint
 	return vol.Delete(libvirt.STORAGE_VOL_DELETE_NORMAL)
+}
+
+func (d LibvirtDriver) Host() (Host, error) {
+	var capsXML string
+	var version uint32
+	err := d.withReconnect("capabilities lookup", func() error {
+		var err error
+		if capsXML, err = d.conn.GetCapabilities(); err != nil {
+			return err
+		}
+		version, err = d.conn.GetLibVersion()
+		return err
+	})
+	if err != nil {
+		return Host{}, err
+	}
+	host, err := hostFromCapabilities(capsXML)
+	host.LibvirtVersion = version
+	return host, err
 }
 
 func (d LibvirtDriver) IsMissingDomainErr(err error) bool {

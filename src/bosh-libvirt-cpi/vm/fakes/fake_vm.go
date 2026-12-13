@@ -25,8 +25,9 @@ type FakeVM struct {
 	AttachDiskHint apiv1.DiskHint
 	AttachDiskErr  error
 
-	AttachEphemeralDiskArg bdisk.Disk
-	AttachEphemeralDiskErr error
+	AttachEphemeralDiskArg  bdisk.Disk
+	AttachEphemeralDiskHint apiv1.DiskHint
+	AttachEphemeralDiskErr  error
 
 	DetachDiskArg bdisk.Disk
 	DetachDiskErr error
@@ -57,8 +58,8 @@ func (v *FakeVM) AttachDisk(d bdisk.Disk) (apiv1.DiskHint, error) {
 	return v.AttachDiskHint, v.AttachDiskErr
 }
 
-func (v *FakeVM) AttachEphemeralDisk(d bdisk.Disk) error {
-	v.AttachEphemeralDiskArg = d
+func (v *FakeVM) AttachEphemeralDisk(d bdisk.Disk, hint apiv1.DiskHint) error {
+	v.AttachEphemeralDiskArg, v.AttachEphemeralDiskHint = d, hint
 	return v.AttachEphemeralDiskErr
 }
 

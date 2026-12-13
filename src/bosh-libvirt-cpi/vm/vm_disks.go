@@ -33,11 +33,14 @@ func (vm VMImpl) DiskIDs() ([]apiv1.DiskCID, error) {
 }
 
 func (vm VMImpl) AttachDisk(disk bdisk.Disk) (apiv1.DiskHint, error) {
-	return vm.attachDisk(disk, false)
+	return vm.attachDisk(disk, false, apiv1.NewDiskHintFromString(disk.ImagePath()))
 }
 
-func (vm VMImpl) AttachEphemeralDisk(disk bdisk.Disk) error {
-	_, err := vm.attachDisk(disk, true)
+// AttachEphemeralDisk records the ephemeral disk and gives the agent hint for
+// it: the guest device, or an empty hint where the guest has none (LXC),
+// rather than the image path on the host.
+func (vm VMImpl) AttachEphemeralDisk(disk bdisk.Disk, hint apiv1.DiskHint) error {
+	_, err := vm.attachDisk(disk, true, hint)
 	return err
 }
 
@@ -62,15 +65,13 @@ func diskSerial(cid apiv1.DiskCID) string {
 	return id
 }
 
-func (vm VMImpl) attachDisk(disk bdisk.Disk, ephemeral bool) (apiv1.DiskHint, error) {
+func (vm VMImpl) attachDisk(disk bdisk.Disk, ephemeral bool, hint apiv1.DiskHint) (apiv1.DiskHint, error) {
 	if !ephemeral {
 		hint, handled, err := vm.hotplugPersistentDisk(disk)
 		if handled || err != nil {
 			return hint, err
 		}
 	}
-
-	hint := apiv1.NewDiskHintFromString(disk.ImagePath())
 
 	rec := diskAttachmentRecord{
 		ID:        disk.ID().AsString(),
@@ -150,6 +151,15 @@ func (vm VMImpl) hotplugPersistentDisk(disk bdisk.Disk) (apiv1.DiskHint, bool, e
 	}
 
 	if target == "" {
+		// A virt (aarch64) domain hot-plugs into free PCIe root ports only;
+		// say so rather than let libvirt fail with "no free PCI slot".
+		slots, err := vm.driver.HotplugSlots(vm.cid.AsString())
+		if err != nil {
+			return apiv1.DiskHint{}, true, bosherr.WrapError(err, "Counting the domain's free hot-plug slots")
+		}
+		if slots == 0 {
+			return apiv1.DiskHint{}, true, bosherr.Errorf("No room for another persistent disk: the VM has no free PCIe root port to hot-plug it into")
+		}
 		target, err = vm.freePersistentDiskTarget(live)
 		if err != nil {
 			return apiv1.DiskHint{}, true, err
