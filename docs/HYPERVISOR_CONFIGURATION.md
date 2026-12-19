@@ -109,21 +109,30 @@ sudo usermod -aG kvm $USER
 
 ### VirtualBox (Development)
 
-**Version pairing (libvirt ↔ VirtualBox).** libvirt's vbox driver is built
-against specific VirtualBox API versions and refuses any other. A mismatch
-surfaces only when connecting, as `internal error: unable to initialize
-VirtualBox driver API`, even though the packages install cleanly.
+**Version pairing (libvirt ↔ VirtualBox).** libvirt's vbox driver accepts only
+the VirtualBox API versions it was compiled for, and the range is fixed per
+libvirt release (`installUniformedAPI` in `src/vbox/vbox_common.h`). A VirtualBox
+outside it installs fine but fails on connect with `internal error: unable to
+initialize VirtualBox driver API`; the daemon log says `Libvirt doesn't support
+VirtualBox API version <n>`.
 
-| libvirt | VirtualBox | Status |
-|---|---|---|
-| 8.0.0 (Ubuntu 22.04) | 7.1.2 | **Does not work**: the daemon logs `Libvirt doesn't support VirtualBox API version 7001002` |
-| 8.0.0 (Ubuntu 22.04) | 7.0.x and older | Not tested here. libvirt 8.0 predates the 7.0 SDK support, so expect 6.1 at most |
-| a release with the 7.0 SDK (added upstream in early 2023, libvirt 9.x; check your release's `NEWS`) | 7.0.x | Supported upstream by the release notes, "compile tested only" when it landed; not tested with this CPI |
-| 12.0 | 6.1 onwards | The libvirt 12.0 driver documentation says "any VirtualBox version from 6.1 onwards"; 7.1 is not named explicitly, and this has not been tested with this CPI |
-| Ubuntu 26.04's libvirt | 7.2.6 (Ubuntu archive) | VirtualBox itself starts a VM on a hosted runner (CI probe); the libvirt vbox connection was **not** part of that probe |
+| libvirt | VirtualBox it accepts |
+|---|---|
+| 8.0, 9.0 (Ubuntu 22.04 has 8.0) | 5.2.x, 6.0.x, 6.1.x |
+| 9.1 up to 11.x | 6.1.x and 7.0.x |
+| 12.0 and later | **7.0.x only** |
 
-Only the first row is a verified result. Choose the pair before installing
-anything and check it on the host before the first deployment:
+**VirtualBox 7.1 and later (7.2, ...) work with no libvirt release**, including
+current master. This is read from the source of each tag, not from the libvirt
+driver documentation, which still says "6.1 onwards". So the CPI's VirtualBox
+backend needs **VirtualBox 7.0.x** with libvirt 9.1 or later; 6.1 only with
+libvirt up to 11, and 6.1 is end of life. Of the common Ubuntu releases, 24.04
+(libvirt 10.0, VirtualBox 7.0.x in the archive) fits; 22.04 (libvirt 8.0) does not
+fit 7.0, and Oracle's 7.1 and later fit nothing.
+
+Only the failing pairing was reproduced here (libvirt 8.0.0 with VirtualBox 7.1.2).
+The accepted ranges are from the source and have not been run with this CPI.
+Check the host before the first deployment:
 
 ```bash
 virsh -c vbox:///session list --all          # must print a table, not an error
@@ -132,7 +141,8 @@ LIBVIRT_LOG_FILTERS="1:vbox" LIBVIRT_LOG_OUTPUTS="1:stderr" libvirtd --timeout 3
 virsh -c vbox:///session list
 ```
 
-Sources: [libvirt vbox driver documentation](https://libvirt.org/drvvbox.html),
+Sources: [`vbox_common.h` on libvirt master](https://github.com/libvirt/libvirt/blob/master/src/vbox/vbox_common.h)
+(compare the tags: 8.0.0 and 9.0.0 cover 5.2 to 6.1, 9.1.0 adds 7.0, 12.0.0 drops 6.1),
 [the patch series adding the 7.0 SDK](https://listman.redhat.com/archives/libvir-list/2023-January/237326.html).
 
 **Prerequisites** on the libvirt host:
