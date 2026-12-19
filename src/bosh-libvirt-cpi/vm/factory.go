@@ -204,7 +204,10 @@ func (f Factory) Create(
 	vm := f.newVM(cid)
 
 	// Create ephemeral disk before defining the domain so we can reference it.
-	ephemeralDisk, err := f.diskFactory.Create(vmProps.EphemeralDisk)
+	// The backend says which image format it needs and how the agent finds
+	// the disk in the guest.
+	ephemeralLayout := f.domBuilder.EphemeralDisk()
+	ephemeralDisk, err := f.diskFactory.CreateFormat(vmProps.EphemeralDisk, ephemeralLayout.ImageFormat)
 	if err != nil {
 		return nil, bosherr.WrapError(err, "Creating ephemeral disk")
 	}
@@ -220,19 +223,9 @@ func (f Factory) Create(
 		}
 	}
 
-	// The agent resolves the ephemeral disk at bootstrap. Kernel-boot guests use
-	// virtio device resolution (see configureAgentForVirtioDisks), so they need
-	// the guest device (vdb in the domain XML), not the image path on the host.
-	// LXC guests have no ephemeral device and can't see the host path: an agent
-	// with virtio resolution would wait for it (newer agents then abort
-	// bootstrap). An empty hint means no ephemeral disk; /var/vcap/data stays
-	// on the rootfs (provisionLXCRootfs).
-	ephemeralHint := apiv1.NewDiskHintFromString(ephemeralDisk.ImagePath())
-	switch f.domBuilder.DiskImageFormat() {
-	case "ext4":
-		ephemeralHint = apiv1.NewDiskHintFromString("/dev/vdb")
-	case "dir":
-		ephemeralHint = apiv1.NewDiskHintFromString("")
+	ephemeralHint := apiv1.NewDiskHintFromString(ephemeralLayout.Hint)
+	if ephemeralLayout.HostPathHint {
+		ephemeralHint = apiv1.NewDiskHintFromString(ephemeralDisk.ImagePath())
 	}
 
 	// Build initial agent env, persist for later use by the agent.
@@ -283,16 +276,31 @@ func (f Factory) Create(
 			cleanUp()
 			return nil, err
 		}
+	case "vmdk":
+		disks, err = f.provisionVBoxDisks(vm, stemcell, ephemeralDisk, initialAgentEnv)
+		if err != nil {
+			cleanUp()
+			return nil, err
+		}
 	}
 
 	// QEMU attaches the ephemeral image with an explicit driver type; disk.Factory
 	// falls back to a raw image when qemu-img is missing on the host.
-	if format := f.domBuilder.DiskImageFormat(); format == "qcow2" || format == "ext4" {
+	if ephemeralLayout.ImageFormat == "qcow2" {
 		if ephFormat, fmtErr := ephemeralDisk.Format(); fmtErr == nil {
 			disks.EphemeralFormat = ephFormat
 		} else {
 			f.logger.Error(f.logTag, "Probing ephemeral disk format, assuming qcow2: %s", fmtErr)
 		}
+	}
+
+	// Record the ephemeral disk and write env.json/env.iso with its hint. This
+	// comes before the domain is defined: VirtualBox opens the env.iso config
+	// drive when the domain is defined.
+	err = vm.AttachEphemeralDisk(ephemeralDisk, ephemeralHint)
+	if err != nil {
+		cleanUp()
+		return nil, bosherr.WrapError(err, "Recording ephemeral disk attachment")
 	}
 
 	// LXC VMs require a MAC address so the domain XML includes a network interface.
@@ -328,13 +336,6 @@ func (f Factory) Create(
 	if err != nil {
 		cleanUp()
 		return nil, bosherr.WrapError(err, "Defining domain")
-	}
-
-	// Track ephemeral disk attachment for later DiskIDs accounting.
-	err = vm.AttachEphemeralDisk(ephemeralDisk, ephemeralHint)
-	if err != nil {
-		cleanUp()
-		return nil, bosherr.WrapError(err, "Recording ephemeral disk attachment")
 	}
 
 	err = vm.Start()
@@ -426,12 +427,11 @@ func (f Factory) provisionLXCRootfs(
 		}
 	}
 
-	envBytes, err := initialAgentEnv.AsBytes()
+	agentEnvBytes, err := f.bootstrapAgentEnv(initialAgentEnv)
 	if err != nil {
 		return driver.DomainDiskPaths{}, bosherr.WrapError(err, "Marshalling agent env for rootfs injection")
 	}
 	boshDir := vmRootfs + "/var/vcap/bosh"
-	agentEnvBytes := f.injectMbusCert(addBlobstoreToEnv(envBytes))
 	if _, _, mkErr := f.runner.Execute("mkdir", "-p", boshDir); mkErr == nil {
 		_ = f.runner.Put(boshDir+"/warden-cpi-agent-env.json", agentEnvBytes)
 	}
@@ -705,7 +705,7 @@ func (f Factory) provisionExt4Rootfs(
 			}
 		}
 	}
-	envBytes, envErr := initialAgentEnv.AsBytes()
+	agentEnvBytes2, envErr := f.bootstrapAgentEnv(initialAgentEnv)
 	if envErr != nil {
 		_, _, _ = f.runner.Execute("umount", mntDir)
 		_, _, _ = f.runner.Execute("rm", "-rf", mntDir)
@@ -715,7 +715,6 @@ func (f Factory) provisionExt4Rootfs(
 		return driver.DomainDiskPaths{}, bosherr.WrapError(envErr, "Marshalling agent env for ext4 rootfs injection")
 	}
 	boshDir := mntDir + "/var/vcap/bosh"
-	agentEnvBytes2 := f.injectMbusCert(addBlobstoreToEnv(envBytes))
 	if _, _, mkErr := f.runner.Execute("mkdir", "-p", boshDir); mkErr != nil {
 		_, _, _ = f.runner.Execute("umount", mntDir)
 		_, _, _ = f.runner.Execute("rm", "-rf", mntDir)
@@ -955,6 +954,46 @@ func (f Factory) provisionExt4Rootfs(
 		RootDisk:      vmExt4,
 		EphemeralDisk: ephemeralDisk.ImagePath(),
 	}, nil
+}
+
+// provisionVBoxDisks prepares the disks of a VirtualBox (vmdk) VM: its root
+// disk, a differencing image on the stemcell's VMDK, and its agent env for the
+// env.iso config drive that the VirtualBox (vSphere) stemcell's agent reads.
+// It stores the env with the keys the bootstrap agent needs as env.json;
+// Create then writes env.iso from it (AttachEphemeralDisk), and so does every
+// later disk change, keeping those keys.
+func (f Factory) provisionVBoxDisks(
+	vm VMImpl,
+	stemcell bstem.Stemcell,
+	ephemeralDisk bdisk.Disk,
+	initialAgentEnv apiv1.AgentEnv,
+) (driver.DomainDiskPaths, error) {
+	agentEnvBytes, err := f.bootstrapAgentEnv(initialAgentEnv)
+	if err != nil {
+		return driver.DomainDiskPaths{}, bosherr.WrapError(err, "Marshalling agent env for VBox config drive")
+	}
+	if err := vm.store.Put("env.json", agentEnvBytes); err != nil {
+		return driver.DomainDiskPaths{}, bosherr.WrapError(err, "Writing env.json to VM store")
+	}
+	rootDisk := vm.store.Path(vboxRootDiskName)
+	if err := driver.CreateVBoxDiffImage(f.runner, stemcell.ImagePath(), rootDisk); err != nil {
+		return driver.DomainDiskPaths{}, bosherr.WrapError(err, "Creating root disk from stemcell")
+	}
+	return driver.DomainDiskPaths{
+		RootDisk:      rootDisk,
+		EphemeralDisk: ephemeralDisk.ImagePath(),
+		ConfigDisk:    vm.store.Path("env.iso"),
+	}, nil
+}
+
+// bootstrapAgentEnv is the agent env for the VM's first boot: env with the
+// local blobstore and the mbus bootstrap certificate the CPI SDK's env lacks.
+func (f Factory) bootstrapAgentEnv(env apiv1.AgentEnv) ([]byte, error) {
+	envBytes, err := env.AsBytes()
+	if err != nil {
+		return nil, err
+	}
+	return f.injectMbusCert(addBlobstoreToEnv(envBytes)), nil
 }
 
 // cleanUpPartialCreate deletes a partially created VM and reports whether it

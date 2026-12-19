@@ -5,6 +5,7 @@ package vm_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,9 +43,6 @@ var _ = Describe("VM (integration)", func() {
 		uri := os.Getenv("LIBVIRT_URI")
 		if uri == "" {
 			itest.SkipUnlessLibvirtRequired("LIBVIRT_URI not set")
-		}
-		if os.Getenv("STEMCELL_PATH") == "" {
-			itest.SkipUnlessStemcellRequired("STEMCELL_PATH not set")
 		}
 
 		var err error
@@ -96,6 +94,13 @@ var _ = Describe("VM (integration)", func() {
 	})
 
 	It("creates a VM, attaches a disk, reports it, detaches, and deletes", func() {
+		// Checked here rather than in the outer BeforeEach so the vbox context
+		// below (which uses VBOX_STEMCELL_VMDK instead) is not skipped. VBox
+		// VMs can't attach persistent disks.
+		if os.Getenv("STEMCELL_PATH") == "" {
+			itest.SkipUnlessStemcellRequired("STEMCELL_PATH not set")
+		}
+
 		sc, err := stemcellFac.ImportFromPath(itest.StemcellForImport(tmpDir), itest.StemcellArchFromEnv())
 		Expect(err).ToNot(HaveOccurred())
 		defer sc.Delete()
@@ -106,8 +111,8 @@ var _ = Describe("VM (integration)", func() {
 
 		v, err := vmFactory.Create(agentID, sc, cloudProps, apiv1.Networks{}, apiv1.VMEnv{})
 		Expect(err).ToNot(HaveOccurred())
-		Expect(v.ID().AsString()).To(HavePrefix("vm-"))
 		defer v.Delete()
+		Expect(v.ID().AsString()).To(HavePrefix("vm-"))
 
 		// EXPECT_AGENT_LOG (LXC, where the VM's rootfs is a host directory):
 		// the stemcell's bosh-agent must start in the guest and load the
@@ -171,4 +176,48 @@ var _ = Describe("VM (integration)", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(ids).To(BeEmpty())
 	})
+
+	Context("vbox backend", func() {
+		BeforeEach(func() {
+			if !strings.HasPrefix(os.Getenv("LIBVIRT_URI"), "vbox:") {
+				Skip("LIBVIRT_URI is not a vbox URI")
+			}
+			if os.Getenv("VBOX_STEMCELL_VMDK") == "" {
+				Skip("VBOX_STEMCELL_VMDK not set")
+			}
+		})
+
+		It("imports a VMDK stemcell, creates a VM on it and deletes both", func() {
+			// Importing moves the image into the store, so import a copy.
+			// VBOX_STEMCELL_VMDK is a VMDK or a vSphere stemcell's image tarball.
+			image := filepath.Join(tmpDir, "stemcell-image")
+			copyFile(os.Getenv("VBOX_STEMCELL_VMDK"), image)
+
+			// "": the host's architecture, which VirtualBox runs natively.
+			sc, err := stemcellFac.ImportFromPath(image, "")
+			Expect(err).ToNot(HaveOccurred())
+			// Safety nets for a failing spec; deleting again below is a no-op.
+			defer sc.Delete() //nolint:errcheck
+
+			cloudProps := apiv1.CloudPropsImpl{RawMessage: json.RawMessage(`{"memory": 256, "cpus": 1, "ephemeral_disk": 1000}`)}
+			v, err := vmFactory.Create(apiv1.NewAgentID("agent-vbox-integration-1"), sc, cloudProps, apiv1.Networks{}, apiv1.VMEnv{})
+			Expect(err).ToNot(HaveOccurred())
+			defer v.Delete() //nolint:errcheck
+			Expect(v.ID().AsString()).To(HavePrefix("vm-"))
+
+			Expect(v.Delete()).To(Succeed())
+			Expect(sc.Delete()).To(Succeed())
+		})
+	})
 })
+
+func copyFile(src, dst string) {
+	in, err := os.Open(src) // #nosec G304 -- test input
+	ExpectWithOffset(1, err).ToNot(HaveOccurred())
+	defer in.Close()           //nolint:errcheck
+	out, err := os.Create(dst) // #nosec G304 -- test-owned temp dir
+	ExpectWithOffset(1, err).ToNot(HaveOccurred())
+	defer out.Close() //nolint:errcheck
+	_, err = io.Copy(out, in)
+	ExpectWithOffset(1, err).ToNot(HaveOccurred())
+}

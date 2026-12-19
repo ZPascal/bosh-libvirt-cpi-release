@@ -1,0 +1,7 @@
+---
+# Sets a fixed MAC address on the VirtualBox Director VM for CI use, so its
+# interface on vboxnet0 is easy to find in diagnostics. The director's IP is
+# static (from the agent settings on its env.iso config drive), not DHCP.
+- type: replace
+  path: /resource_pools/name=vms/cloud_properties/mac?
+  value: "52:54:00:ab:cd:12"

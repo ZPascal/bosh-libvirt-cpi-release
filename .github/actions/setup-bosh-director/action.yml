@@ -1,6 +1,6 @@
 name: Setup BOSH Director
 description: >
-  Installs libvirt (QEMU or LXC), builds this CPI release and bootstraps a BOSH
+  Installs libvirt (QEMU, LXC or VirtualBox), builds this CPI release and bootstraps a BOSH
   Director with `bosh create-env`, then waits until its API and task worker are
   ready. Runs as steps inside the caller's job, so the Director (a VM on the
   runner's libvirt bridge) stays reachable by later steps. The CPI repository
@@ -8,7 +8,7 @@ description: >
 
 inputs:
   backend:
-    description: 'Virtualization backend: qemu or lxc'
+    description: 'Virtualization backend: qemu, lxc or vbox'
     required: true
   bosh_cli_version:
     description: 'BOSH CLI version to install'
@@ -35,15 +35,15 @@ runs:
   steps:
   # Inputs reach the shell through env, not ${{ }} expansion, so a caller
   # forwarding untrusted values cannot inject commands. Later steps may expand
-  # inputs.backend directly: this step has already limited it to qemu|lxc.
+  # inputs.backend directly: this step has already limited it to qemu|lxc|vbox.
   - name: Validate backend input
     shell: bash
     env:
       BACKEND: ${{ inputs.backend }}
     run: |
       case "$BACKEND" in
-        qemu|lxc) echo "backend=$BACKEND";;
-        *) echo "ERROR: unsupported backend '$BACKEND' (expected qemu or lxc)"; exit 1;;
+        qemu|lxc|vbox) echo "backend=$BACKEND";;
+        *) echo "ERROR: unsupported backend '$BACKEND' (expected qemu, lxc or vbox)"; exit 1;;
       esac
 
   - name: Use CPI binary from GitHub release
@@ -99,18 +99,37 @@ runs:
     shell: bash
     run: |
       {
+        # LIBVIRT_HOST_IP is the runner's address on the VMs' network, where
+        # the director reaches libvirt over SSH; DEPLOYMENT_IP is the smoke
+        # test's static IP (manifests/cloud-config-<backend>.yml).
+        if [ "${{ inputs.backend }}" = "vbox" ]; then
+          echo "LIBVIRT_HOST_IP=192.168.56.1"
+          echo "DEPLOYMENT_IP=192.168.56.20"
+          # The VirtualBox backend boots vSphere stemcells (VMDK).
+          echo "STEMCELL_URL=https://bosh.io/d/stemcells/bosh-vsphere-esxi-ubuntu-noble"
+        else
+          echo "LIBVIRT_HOST_IP=192.168.122.1"
+          echo "DEPLOYMENT_IP=192.168.122.20"
+          echo "STEMCELL_URL=https://bosh.io/d/stemcells/bosh-warden-boshlite-ubuntu-noble"
+        fi
         if [ "${{ inputs.backend }}" = "qemu" ]; then
           echo "DIRECTOR_IP=192.168.122.10"
           echo "DIRECTOR_MAC=52:54:00:ab:cd:10"
           echo "BOSH_ENV_ALIAS=qemu-ci"
           echo "DIRECTOR_NAME=bosh-qemu-ci"
           echo "DEPLOYMENT_NAME=qemu-test-deployment"
-        else
+        elif [ "${{ inputs.backend }}" = "lxc" ]; then
           echo "DIRECTOR_IP=192.168.122.11"
           echo "DIRECTOR_MAC=52:54:00:ab:cd:11"
           echo "BOSH_ENV_ALIAS=lxc-ci"
           echo "DIRECTOR_NAME=bosh-lxc-ci"
           echo "DEPLOYMENT_NAME=lxc-test-deployment"
+        else
+          echo "DIRECTOR_IP=192.168.56.6"
+          echo "DIRECTOR_MAC=52:54:00:ab:cd:12"
+          echo "BOSH_ENV_ALIAS=vbox-ci"
+          echo "DIRECTOR_NAME=bosh-vbox-ci"
+          echo "DEPLOYMENT_NAME=vbox-test-deployment"
         fi
         echo "STORE_DIR=/tmp/bosh_libvirt_cpi"
         echo "SSH_KEY=/tmp/bosh-libvirt-ssh-key"
@@ -150,6 +169,61 @@ runs:
       sudo iptables -I FORWARD -s 192.168.122.0/24 -d 192.168.122.0/24 -j ACCEPT 2>/dev/null || true
       sudo iptables -I FORWARD -i virbr0 -o virbr0 -j ACCEPT 2>/dev/null || true
 
+  - name: Install VirtualBox + libvirt
+    if: inputs.backend == 'vbox'
+    shell: bash
+    run: |
+      # qemu-utils: the CPI creates the VMDK ephemeral disks and converts the
+      # stemcell's VMDK with qemu-img on this host, and fails without it.
+      # virtualbox-dkms + the running kernel's headers build vboxdrv for the
+      # runner's kernel (the packages the hosted-runner probe verified).
+      sudo apt-get update
+      sudo apt-get install -y "linux-headers-$(uname -r)" virtualbox virtualbox-dkms \
+        libvirt-daemon-system libvirt-daemon-driver-vbox libvirt-dev qemu-utils
+      # Fail here, not at `hostonlyif create`, when the kernel modules are missing.
+      sudo modprobe -a vboxdrv vboxnetflt vboxnetadp
+      sudo systemctl start libvirtd
+      sudo usermod -aG libvirt "$USER"
+      # Every VirtualBox call runs as root (the CPI reaches libvirt over SSH as
+      # root), so nothing needs initializing in the runner user's session.
+
+      # The VMs' network: the host-only interface vboxnet0 (the CPI's
+      # `network`), with the runner at 192.168.56.1. The director's IP is
+      # static, from its agent settings, so no DHCP reservation is needed.
+      if ! ip link show vboxnet0 >/dev/null 2>&1; then
+        sudo VBoxManage hostonlyif create
+      fi
+      sudo VBoxManage hostonlyif ipconfig vboxnet0 --ip 192.168.56.1 --netmask 255.255.255.0
+      ip addr show vboxnet0
+
+  # Ubuntu's libvirtd.service runs libvirtd with --timeout 120 (exit when
+  # idle) and Restart=on-failure, which doesn't restart it after a clean exit
+  # or a SIGTERM. The LXC setup masks libvirtd's sockets, so socket
+  # activation can't bring it back either: once libvirtd went away it stayed
+  # gone, and every later CPI call failed (seen deleting an LXC compilation
+  # VM). Keep it running and restart it whatever ended it; the CPI reconnects
+  # and retries idempotent calls while it comes back.
+  - name: Keep libvirtd running
+    shell: bash
+    run: |
+      sudo mkdir -p /etc/systemd/system/libvirtd.service.d
+      printf '%s\n' \
+        '[Unit]' \
+        'StartLimitIntervalSec=0' \
+        '[Service]' \
+        'Environment=LIBVIRTD_ARGS=' \
+        'Restart=always' \
+        'RestartSec=1' \
+        | sudo tee /etc/systemd/system/libvirtd.service.d/ci-keep-running.conf
+      sudo systemctl daemon-reload
+      sudo systemctl restart libvirtd
+      systemctl show libvirtd -p Restart -p ExecStart --no-pager
+      for _i in $(seq 1 30); do
+        [ -S /var/run/libvirt/libvirt-sock ] && break
+        sleep 1
+      done
+      ls -l /var/run/libvirt/libvirt-sock
+
   - name: Setup SSH for director to host libvirt tunnel
     shell: bash
     run: |
@@ -169,11 +243,12 @@ runs:
       for _i in $(seq 1 20); do
         if ss -tlnp | grep -q ':22 '; then break; else sleep 1; fi
       done
-      LIBVIRT_HOST_KEY=$(sudo ssh-keyscan -t ed25519 192.168.122.1 2>/dev/null | grep ed25519 | awk '{print $2" "$3}')
+      LIBVIRT_HOST_KEY=$(sudo ssh-keyscan -t ed25519 "${LIBVIRT_HOST_IP}" 2>/dev/null | grep ed25519 | awk '{print $2" "$3}')
       if [ -z "${LIBVIRT_HOST_KEY}" ]; then
-        echo "ERROR: ssh-keyscan returned no key for 192.168.122.1 - virbr0 not up?"
+        echo "ERROR: ssh-keyscan returned no key for ${LIBVIRT_HOST_IP} - virbr0/vboxnet0 not up?"
         sudo ss -tlnp | grep ':22' || true
         ip addr show virbr0 2>/dev/null || echo "virbr0 not found"
+        ip addr show vboxnet0 2>/dev/null || echo "vboxnet0 not found"
         exit 1
       fi
       echo "LIBVIRT_HOST_KEY=${LIBVIRT_HOST_KEY}" >> "$GITHUB_ENV"
@@ -196,8 +271,7 @@ runs:
   - name: Download BOSH stemcell
     shell: bash
     run: |
-      curl -fsSL https://bosh.io/d/stemcells/bosh-warden-boshlite-ubuntu-noble \
-        -o /tmp/bosh-stemcell.tgz
+      curl -fsSL "${STEMCELL_URL}" -o /tmp/bosh-stemcell.tgz
 
   - name: Prepare host kernel for direct boot (QEMU only)
     if: inputs.backend == 'qemu'
@@ -210,6 +284,7 @@ runs:
       echo "KERNEL_PATH=/tmp/vmlinuz" >> "$GITHUB_ENV"
 
   - name: Configure DHCP reservation for Director VM
+    if: inputs.backend != 'vbox'
     shell: bash
     run: |
       sudo virsh net-update default add ip-dhcp-host \
@@ -269,6 +344,39 @@ runs:
           -v internal_ip='"${DIRECTOR_IP}"' \
           -v stemcell_url=file:///tmp/bosh-stemcell.tgz \
           -v libvirt_host=192.168.122.1 \
+          -v libvirt_username=root \
+          --var-file libvirt_private_key=/tmp/bosh-libvirt-ssh-key \
+          -v "libvirt_host_key='"${LIBVIRT_HOST_KEY}"'" \
+          --state /tmp/bosh-state.json \
+          --vars-store /tmp/bosh-vars.yml \
+          > /tmp/bosh-create-env.log 2>&1 \
+          && touch /tmp/bosh-create-env.done \
+          || touch /tmp/bosh-create-env.failed
+      ' &
+      disown $!
+      echo "bosh create-env started in new session (PID $!)"
+
+  - name: Bootstrap BOSH Director (VBox)
+    if: inputs.backend == 'vbox'
+    shell: bash
+    run: |
+      sudo mkdir -p /tmp/bosh_libvirt_cpi/{stemcells,vms,disks}
+      sudo chmod -R 755 /tmp/bosh_libvirt_cpi
+      sudo chown -R root:root /tmp/bosh_libvirt_cpi
+      rm -f /tmp/bosh-create-env.done /tmp/bosh-create-env.failed
+      setsid bash -c '
+        sudo bosh create-env manifests/vbox-cpi.yml \
+          -o manifests/ops/vbox-local.yml \
+          -o manifests/local-release.yml \
+          -o manifests/ops/vbox-mac.yml \
+          -o manifests/ops/vbox-director-ssh.yml \
+          -v director_name='"${DIRECTOR_NAME}"' \
+          -v internal_cidr=192.168.56.0/24 \
+          -v internal_gw=192.168.56.1 \
+          -v internal_ip='"${DIRECTOR_IP}"' \
+          -v store_dir=/tmp/bosh_libvirt_cpi \
+          -v stemcell_url=file:///tmp/bosh-stemcell.tgz \
+          -v libvirt_host='"${LIBVIRT_HOST_IP}"' \
           -v libvirt_username=root \
           --var-file libvirt_private_key=/tmp/bosh-libvirt-ssh-key \
           -v "libvirt_host_key='"${LIBVIRT_HOST_KEY}"'" \

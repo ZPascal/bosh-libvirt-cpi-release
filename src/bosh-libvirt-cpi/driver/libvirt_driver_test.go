@@ -89,11 +89,11 @@ var _ = Describe("LibvirtDriver", func() {
 				Expect(conn.ReconnectCalls).To(Equal(1))
 			})
 
-			It("gives up after 3 failed reconnects", func() {
+			It("gives up after 6 failed reconnects", func() {
 				conn.LookupDomainByNameErr = connLost
 				conn.ReconnectErr = errors.New("still down")
 				Expect(d.DestroyDomain("vm-1")).To(HaveOccurred())
-				Expect(conn.ReconnectCalls).To(Equal(3))
+				Expect(conn.ReconnectCalls).To(Equal(6))
 			})
 
 			It("also reconnects on 'client socket is closed'", func() {

@@ -70,16 +70,15 @@ var _ = Describe("BuildPersistentDiskXML", func() {
 		Expect(d.Serial).To(Equal("short-id"))
 	})
 
-	for name, b := range map[string]driver.DomainBuilder{
-		"LXC":        domains.LXCDomainBuilder{},
-		"VirtualBox": domains.VBoxDomainBuilder{},
-	} {
-		builder := b
-		It("reports persistent disks as unsupported for "+name, func() {
-			_, err := builder.BuildPersistentDiskXML("/p/disk.img", "qcow2", "vdc", "disk-0123456789abcde")
-			Expect(err).To(MatchError(driver.ErrPersistentDiskUnsupported))
-		})
-	}
+	It("reports persistent disks as unsupported for LXC, which keeps the host image path", func() {
+		_, err := domains.LXCDomainBuilder{}.BuildPersistentDiskXML("/p/disk.img", "qcow2", "vdc", "disk-0123456789abcde")
+		Expect(err).To(MatchError(driver.ErrPersistentDiskUnsupported))
+	})
+
+	It("reports persistent disks as unavailable for VirtualBox, whose guests can't reach the host path", func() {
+		_, err := domains.VBoxDomainBuilder{}.BuildPersistentDiskXML("/p/disk.img", "qcow2", "vdc", "disk-0123456789abcde")
+		Expect(err).To(MatchError(driver.ErrPersistentDiskUnavailable))
+	})
 })
 
 var _ = Describe("ephemeral disk format", func() {

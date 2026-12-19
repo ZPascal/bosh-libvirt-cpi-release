@@ -6,6 +6,12 @@ import "errors"
 // cannot hot-plug a persistent disk into a running domain.
 var ErrPersistentDiskUnsupported = errors.New("persistent disks are not supported by this backend")
 
+// ErrPersistentDiskUnavailable is returned by domain builders whose guests
+// cannot reach a persistent disk at all, neither hot-plugged nor through the
+// legacy host image path (which only LXC's shared filesystem makes visible).
+// Attaching a disk fails with it instead of leaving the agent to time out.
+var ErrPersistentDiskUnavailable = errors.New("persistent disks are not available on this backend: the guest cannot reach the disk image")
+
 // VMDomainProps holds backend-agnostic VM parameters for domain building.
 type VMDomainProps struct {
 	CPUs     int
@@ -34,6 +40,23 @@ type DomainDiskPaths struct {
 	// EphemeralFormat is the image format of EphemeralDisk ("qcow2" or "raw");
 	// empty means qcow2.
 	EphemeralFormat string
+	// ConfigDisk is an optional path to a read-only ISO image attached as a
+	// config drive. When empty, builders omit the config drive disk entirely.
+	ConfigDisk string
+}
+
+// EphemeralDiskLayout is how a backend's VMs get their ephemeral disk.
+type EphemeralDiskLayout struct {
+	// ImageFormat is the format the disk factory creates the image in:
+	// "qcow2" (raw when qemu-img is missing on the libvirt host) or "vmdk".
+	ImageFormat string
+	// Hint is the agent's disk hint for it, as the guest sees the disk: a
+	// device or SCSI target. Empty means the guest has no ephemeral device
+	// (LXC) and the agent keeps /var/vcap/data on the root filesystem.
+	Hint string
+	// HostPathHint gives the agent the image path on the host instead of
+	// Hint, the hint the QEMU disk-boot backend has always given.
+	HostPathHint bool
 }
 
 // DomainBuilder produces libvirt XML domain definitions for a specific backend.
@@ -47,6 +70,9 @@ type DomainBuilder interface {
 	// disks are created, so a foreign stemcell fails fast and leaks nothing.
 	CheckGuestArch(arch string, host Host) error
 	DiskImageFormat() string // "vmdk", "raw", "qcow2"
+	// EphemeralDisk tells how the backend's VMs get their ephemeral disk, so
+	// every backend has to say rather than inherit QEMU's defaults.
+	EphemeralDisk() EphemeralDiskLayout
 	// BuildPersistentDiskXML returns the <disk> device XML that attaches the
 	// persistent disk image (format "qcow2" or "raw") at target (e.g. "vdc")
 	// with the given serial, or ErrPersistentDiskUnsupported.

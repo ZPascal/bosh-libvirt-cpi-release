@@ -88,5 +88,19 @@ func (vm VMImpl) Delete() error {
 		return bosherr.WrapErrorf(err, "Destroying VM domain '%s'", vm.cid.AsString())
 	}
 
+	// libvirt closes the disks of a VirtualBox domain it undefines, but a VM
+	// whose create failed before its domain was defined leaves its root disk
+	// in VirtualBox's media registry, where it would keep the stemcell's VMDK
+	// from being closed.
+	if vm.domBuilder.DiskImageFormat() == "vmdk" {
+		if err := driver.CloseVBoxMedium(vm.store.runner, vm.store.Path(vboxRootDiskName)); err != nil {
+			vm.logger.Debug("VMImpl", "Not closing the root disk (already closed or never created): %s", err)
+		}
+	}
+
 	return vm.store.Delete()
 }
+
+// vboxRootDiskName is the root disk of a VirtualBox VM in its store: a
+// differencing image on the stemcell's VMDK (driver.CreateVBoxDiffImage).
+const vboxRootDiskName = "root.vdi"

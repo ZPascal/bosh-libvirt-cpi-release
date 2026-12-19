@@ -30,8 +30,11 @@ func NewLibvirtDriver(conn LibvirtConn, builder DomainBuilder, logger boshlog.Lo
 		logTag:     "driver.LibvirtDriver",
 		logger:     logger,
 
+		// The n-th attempt waits n seconds, 21s in all: long enough for
+		// systemd to restart libvirtd (and its LXC driver to reattach to the
+		// running containers) after it went away mid-call.
 		reconnectDelay:    time.Second,
-		reconnectAttempts: 3,
+		reconnectAttempts: 6,
 	}
 }
 

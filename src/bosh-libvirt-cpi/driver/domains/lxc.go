@@ -28,6 +28,14 @@ func (b LXCDomainBuilder) CheckGuestArch(arch string, host driver.Host) error {
 	return nativeArchOnly("LXC", arch, host)
 }
 
+// EphemeralDisk has no hint: LXC guests have no ephemeral device and can't
+// see the host path. An agent with virtio resolution would wait for that
+// path (newer agents then abort bootstrap); without a hint /var/vcap/data
+// stays on the rootfs (see the vm package's provisionLXCRootfs).
+func (b LXCDomainBuilder) EphemeralDisk() driver.EphemeralDiskLayout {
+	return driver.EphemeralDiskLayout{ImageFormat: "qcow2"}
+}
+
 func (b LXCDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, disks driver.DomainDiskPaths) (string, error) {
 	ifaceXML := ""
 	// Always enable SYS_ADMIN so containers can run sysctl (required by BOSH postgres pre-start).

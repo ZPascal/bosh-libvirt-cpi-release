@@ -6,6 +6,7 @@ A BOSH Cloud Provider Interface (CPI) that uses **libvirt** to support multiple 
 
 - **Multi-Hypervisor Support**: Support for different virtualization backends through libvirt
   - QEMU/KVM - Full virtualization with KVM acceleration
+  - VirtualBox - Desktop virtualization via libvirt-vbox
   - LXC - Linux Containers
 - **Unified Interface**: Single libvirt-based implementation for all hypervisors
 - **Flexible Architecture**: Easy switching between hypervisors via configuration
@@ -16,6 +17,7 @@ A BOSH Cloud Provider Interface (CPI) that uses **libvirt** to support multiple 
 | Backend | URI | Use case | Disk format |
 |---------|-----|----------|-------------|
 | QEMU/KVM | `qemu:///system` | Production workloads on KVM-capable Linux hosts | qcow2 |
+| VirtualBox | `vbox:///session` | Development on hosts without KVM (needs libvirt with the vbox driver) | vmdk |
 | LXC | `lxc:///` | Container workloads, low overhead, shared kernel | raw |
 
 See [docs/HYPERVISOR_CONFIGURATION.md](docs/HYPERVISOR_CONFIGURATION.md) for per-backend installation prerequisites and known limitations.
@@ -100,7 +102,7 @@ To run a BOSH Director with this CPI on your own machine, follow [docs/INSTALL.m
 
 ## Set up a BOSH Director in GitHub Actions
 
-The composite action `setup-bosh-director` installs libvirt (QEMU or LXC) and bootstraps a BOSH Director backed by this CPI on the runner. It runs as steps inside your job, so your own steps can talk to the Director afterwards:
+The composite action `setup-bosh-director` installs libvirt (QEMU, LXC or VirtualBox) and bootstraps a BOSH Director backed by this CPI on the runner. It runs as steps inside your job, so your own steps can talk to the Director afterwards:
 
 ```yaml
 steps:
@@ -110,7 +112,7 @@ steps:
       ref: v1.2.3                  # use a tag that contains the action
   - uses: ./.github/actions/setup-bosh-director
     with:
-      backend: qemu                # or lxc
+      backend: qemu                # or lxc, vbox
       cpi_binary_version: v1.2.3   # use the release binary; empty = compile from source
   - run: bosh -e "$BOSH_ENV_ALIAS" deployments --client admin --client-secret admin-password
 ```
@@ -121,7 +123,7 @@ There is also a reusable workflow, `setup-bosh-director.yml`, that wraps the act
 
 ## CI (contributors)
 
-The project's own pipeline (`.github/workflows/tests.yml` and `e2e.yml`) runs a throwaway director plus smoke test for QEMU and LXC on every push and PR. You do not need it to use the CPI; see [docs/e2e-backends.md](docs/e2e-backends.md).
+The project's own pipeline (`.github/workflows/tests.yml` and `e2e.yml`) runs a throwaway director plus smoke test for QEMU and LXC on every push and PR. `backend: vbox` is accepted by the action and `e2e.yml`, but the pipeline does not run it yet, so the VirtualBox backend has no CI coverage. A hosted `ubuntu-latest` runner can run VirtualBox (see the limits in [docs/e2e-backends.md](docs/e2e-backends.md#virtualbox-on-hosted-runners)); `e2e.yml`'s `runs_on` input selects a self-hosted runner instead. You do not need the pipeline to use the CPI; see [docs/e2e-backends.md](docs/e2e-backends.md).
 
 ## Documentation
 
@@ -147,10 +149,10 @@ Libvirt Provider
 ┌────────────────────────────────────┐
 │         Libvirt API                │
 └────────────────────────────────────┘
-    ↓           ↓           
-┌─────────┐ ┌─────────┐ 
-│QEMU/KVM │ │LXC      │
-└─────────┘ └─────────┘
+    ↓           ↓           ↓
+┌─────────┐ ┌─────────┐ ┌─────────┐
+│QEMU/KVM │ │VBox     │ │ LXC     │
+└─────────┘ └─────────┘ └─────────┘
 ```
 
 The `BackendURI` configuration field determines which virtualization backend libvirt uses.
@@ -159,8 +161,9 @@ The `BackendURI` configuration field determines which virtualization backend lib
 
 | Hypervisor | URI Format | Status | Use Case |
 |------------|-----------|--------|----------|
-| **lxc** (Containers) | `lxc:///` | ✅ Stable | Lightweight containers, fast setup |
 | **qemu** (KVM) | `qemu:///system` | ✅ Stable | ARM support, good performance |
+| **vbox** (VirtualBox) | `vbox:///session` | ⚠️ Beta (no persistent disks, not in CI) | Development on hosts without KVM |
+| **lxc** (Containers) | `lxc:///` | ✅ Stable | Lightweight containers, fast setup |
 
 ## Building
 

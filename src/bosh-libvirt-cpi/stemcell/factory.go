@@ -2,6 +2,7 @@ package stemcell
 
 import (
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -260,6 +261,13 @@ func (f Factory) upload(imagePath, stemcellPath string) error {
 		if err := f.extractRootfsTar(remoteTar, dstImage); err != nil {
 			return err
 		}
+	case "vmdk":
+		if err := f.importVMDK(imagePath, dstImage); err != nil {
+			// Nobody learns this stemcell's id: don't leave its directory, or
+			// a partly converted image, on the libvirt host.
+			_, _, _ = f.runner.Execute("rm", "-rf", stemcellPath)
+			return err
+		}
 	default:
 		if err := f.fs.CopyFile(imagePath, dstImage); err != nil {
 			return bosherr.WrapErrorf(err, "Uploading stemcell image")
@@ -268,8 +276,9 @@ func (f Factory) upload(imagePath, stemcellPath string) error {
 
 	// chmod only applies to file-based images, not directory/ext4-based ones.
 	// For qcow2 with an SSH runner the image lives on the remote host, so use
-	// runner.Execute; for all other cases use the local filesystem.
-	if format != "dir" && format != "ext4" {
+	// runner.Execute; for all other cases use the local filesystem. importVMDK
+	// sets the permissions of the vmdk image on the host itself.
+	if format != "dir" && format != "ext4" && format != "vmdk" {
 		if format == "qcow2" && isSSHRunner(f.runner) {
 			if _, _, err := f.runner.Execute("chmod", "0644", dstImage); err != nil {
 				return bosherr.WrapErrorf(err, "Setting stemcell image permissions (remote)")
@@ -282,6 +291,152 @@ func (f Factory) upload(imagePath, stemcellPath string) error {
 	}
 
 	return nil
+}
+
+// importVMDK writes the stemcell's disk to dstImage on the libvirt host as a
+// VMDK that VirtualBox VMs get differencing root disks on. imagePath is the
+// stemcell's `image`: for a vSphere stemcell (the one bosh-virtualbox-cpi and
+// bosh-deployment's virtualbox use) a gzipped tarball of image.ovf and a
+// stream-optimized VMDK, or else a VMDK. Everything runs on the libvirt host,
+// where the VMs' disks are created.
+//
+// The VMDK comes from whoever can upload a stemcell and qemu-img runs as root
+// on the host, so it is checked to read no other file: a VMDK descriptor's
+// extents and a backing file can name any file on the host, which would then
+// end up in a VM's disk.
+func (f Factory) importVMDK(imagePath, dstImage string) error {
+	staging := dstImage + ".import"
+	if _, _, err := f.runner.Execute("mkdir", "-p", staging); err != nil {
+		return bosherr.WrapError(err, "Creating stemcell import dir on host")
+	}
+	defer func() { _, _, _ = f.runner.Execute("rm", "-rf", staging) }()
+
+	srcVMDK := filepath.Join(staging, "image.vmdk")
+	if isGzipFile(imagePath) {
+		tarball := filepath.Join(staging, "image.tgz")
+		if err := f.runner.Upload(imagePath, tarball); err != nil {
+			return bosherr.WrapError(err, "Uploading stemcell image to host")
+		}
+		// Extract only the VMDK member, by name from the listing. Extracting
+		// everything would let a crafted tarball plant a symlink and then write
+		// a file through it, and it keeps the archive's other members (and
+		// their ownership) off the host. Plain `tar -t`/`-x` flags work on both
+		// GNU tar and bsdtar (macOS hosts).
+		listing, _, err := f.runner.Execute("tar", "-tzf", tarball)
+		if err != nil {
+			return bosherr.WrapErrorf(err, "Listing the stemcell image on host: %s", listing)
+		}
+		var members []string
+		for _, line := range strings.Split(listing, "\n") {
+			if name := strings.TrimSpace(line); isPlainVMDKMember(name) {
+				members = append(members, name)
+			}
+		}
+		if len(members) != 1 {
+			return bosherr.Errorf("Expected one VMDK in the stemcell image (a vSphere stemcell), found %d", len(members))
+		}
+		if out, _, err := f.runner.Execute("tar", "-xzf", tarball, "-C", staging, "--", members[0]); err != nil {
+			return bosherr.WrapErrorf(err, "Extracting stemcell image on host: %s", out)
+		}
+		// Regular files only: a symlink in the tarball could point anywhere.
+		out, _, err := f.runner.Execute("find", staging, "-maxdepth", "1", "-type", "f", "-name", "*.vmdk")
+		if err != nil {
+			return bosherr.WrapErrorf(err, "Finding the VMDK in the stemcell image: %s", out)
+		}
+		// The runner's output is stdout followed by stderr: keep only the paths.
+		var vmdks []string
+		for _, line := range strings.Split(out, "\n") {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, staging+"/") {
+				vmdks = append(vmdks, line)
+			}
+		}
+		if len(vmdks) != 1 {
+			return bosherr.Errorf("Expected one VMDK in the stemcell image (a vSphere stemcell), found %d", len(vmdks))
+		}
+		srcVMDK = vmdks[0]
+	} else if err := f.runner.Upload(imagePath, srcVMDK); err != nil {
+		return bosherr.WrapError(err, "Uploading stemcell image to host")
+	}
+
+	if err := f.checkStandaloneVMDK(srcVMDK); err != nil {
+		return err
+	}
+	// A monolithic sparse VMDK, which VirtualBox opens and builds differencing
+	// images on (a stream-optimized one it only reads).
+	if out, _, err := f.runner.Execute("qemu-img", "convert", "-f", "vmdk", "-O", "vmdk", srcVMDK, dstImage); err != nil {
+		return bosherr.WrapErrorf(err, "Converting stemcell image to vmdk: %s", out)
+	}
+	if _, _, err := f.runner.Execute("chmod", "0644", dstImage); err != nil {
+		return bosherr.WrapError(err, "Setting stemcell image permissions")
+	}
+	return nil
+}
+
+// isPlainVMDKMember reports whether a tar member name is a VMDK at the
+// archive's top level: no directory part, no "." or ".." and no leading "-".
+func isPlainVMDKMember(name string) bool {
+	name = strings.TrimPrefix(name, "./")
+	return strings.HasSuffix(name, ".vmdk") && !strings.ContainsAny(name, "/\\") &&
+		!strings.HasPrefix(name, "-") && name != ".vmdk"
+}
+
+// vmdkInfo is the part of `qemu-img info --output=json` checkStandaloneVMDK
+// looks at.
+type vmdkInfo struct {
+	Filename        string `json:"filename"`
+	Format          string `json:"format"`
+	BackingFilename string `json:"backing-filename"`
+	FormatSpecific  struct {
+		Data struct {
+			Extents []struct {
+				Filename string `json:"filename"`
+			} `json:"extents"`
+		} `json:"data"`
+	} `json:"format-specific"`
+}
+
+// checkStandaloneVMDK fails unless path is a VMDK whose data is all in path
+// itself: no backing file and no extent in another file.
+func (f Factory) checkStandaloneVMDK(path string) error {
+	out, _, err := f.runner.Execute("qemu-img", "info", "--output=json", "-f", "vmdk", path)
+	if err != nil {
+		return bosherr.WrapErrorf(err, "Inspecting stemcell VMDK: %s", out)
+	}
+	// The runner's output is stdout followed by stderr: decode the JSON value
+	// at its start and ignore whatever qemu-img printed to stderr after it.
+	var info vmdkInfo
+	if err := json.NewDecoder(strings.NewReader(out)).Decode(&info); err != nil {
+		return bosherr.WrapError(err, "Parsing qemu-img info of the stemcell VMDK")
+	}
+	if info.Format != "vmdk" {
+		return bosherr.Errorf("Stemcell image is %q, not a VMDK", info.Format)
+	}
+	if info.BackingFilename != "" {
+		return bosherr.Errorf("Stemcell VMDK has a backing file (%q); it must be self-contained", info.BackingFilename)
+	}
+	if len(info.FormatSpecific.Data.Extents) == 0 {
+		return bosherr.Error("Stemcell VMDK lists no extents")
+	}
+	for _, extent := range info.FormatSpecific.Data.Extents {
+		if extent.Filename != info.Filename {
+			return bosherr.Errorf("Stemcell VMDK reads extent %q outside its own file; it must be self-contained", extent.Filename)
+		}
+	}
+	return nil
+}
+
+// isGzipFile reports whether the local file at path starts with the gzip magic.
+func isGzipFile(path string) bool {
+	in, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return false
+	}
+	defer in.Close() //nolint:errcheck
+	magic := make([]byte, 2)
+	if _, err := io.ReadFull(in, magic); err != nil {
+		return false
+	}
+	return magic[0] == 0x1f && magic[1] == 0x8b
 }
 
 func (f Factory) cleanUpPartialImport(stemcell StemcellImpl) {
