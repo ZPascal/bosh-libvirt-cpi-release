@@ -109,6 +109,7 @@ var _ = Describe("stemcell.Factory", func() {
 			uploads   [][2]string
 			infoJSON  string
 			findOut   string
+			tarList   string
 			localPath string
 			tmpFiles  []string
 		)
@@ -145,6 +146,7 @@ var _ = Describe("stemcell.Factory", func() {
 			builder.DiskImageFormatResult = "vmdk"
 			cmds, uploads = nil, nil
 			findOut = staging + "/image-disk1.vmdk\n"
+			tarList = "image.ovf\nimage-disk1.vmdk\n"
 			infoJSON = info(staging+"/image-disk1.vmdk", staging+"/image-disk1.vmdk")
 			runner.UploadFunc = func(src, dst string) error {
 				uploads = append(uploads, [2]string{src, dst})
@@ -153,6 +155,8 @@ var _ = Describe("stemcell.Factory", func() {
 			runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
 				cmds = append(cmds, append([]string{name}, args...))
 				switch {
+				case name == "tar" && args[0] == "-tzf":
+					return tarList, 0, nil
 				case name == "find":
 					return findOut, 0, nil
 				case name == "qemu-img" && args[0] == "info":
@@ -178,12 +182,30 @@ var _ = Describe("stemcell.Factory", func() {
 
 			Expect(uploads).To(Equal([][2]string{{localPath, staging + "/image.tgz"}}))
 			src := staging + "/image-disk1.vmdk"
-			Expect(ran("tar", "-xzf", staging+"/image.tgz", "-C", staging)).To(BeTrue())
+			Expect(ran("tar", "-xzf", staging+"/image.tgz", "-C", staging, "--", "image-disk1.vmdk")).To(BeTrue(), "only the VMDK member is extracted")
 			Expect(ran("find", staging, "-maxdepth", "1", "-type", "f", "-name", "*.vmdk")).To(BeTrue(), "regular files only, no symlinks")
 			Expect(ran("qemu-img", "info", "--output=json", "-f", "vmdk", src)).To(BeTrue())
 			Expect(ran("qemu-img", "convert", "-f", "vmdk", "-O", "vmdk", src, dst)).To(BeTrue())
 			Expect(ran("chmod", "0644", dst)).To(BeTrue())
 			Expect(ran("rm", "-rf", staging)).To(BeTrue())
+		})
+
+		It("ignores what qemu-img and find print to stderr after their output", func() {
+			// The runner returns stdout followed by stderr.
+			infoJSON += "\nqemu-img: warning: something harmless\n"
+			findOut += "\nfind: warning: something harmless\n"
+
+			_, err := factory.ImportFromPath(localPath, "")
+			Expect(err).ToNot(HaveOccurred())
+			Expect(ran("qemu-img", "convert", "-f", "vmdk", "-O", "vmdk", staging+"/image-disk1.vmdk", dst)).To(BeTrue())
+		})
+
+		It("leaves nothing on the host when the import fails", func() {
+			infoJSON = info(staging+"/image-disk1.vmdk", "/etc/shadow")
+
+			_, err := factory.ImportFromPath(localPath, "")
+			Expect(err).To(HaveOccurred())
+			Expect(ran("rm", "-rf", "/store/stemcells/sc-uuid-1")).To(BeTrue())
 		})
 
 		It("takes an image that is a VMDK as it is", func() {
@@ -219,6 +241,15 @@ var _ = Describe("stemcell.Factory", func() {
 
 			_, err := factory.ImportFromPath(localPath, "")
 			Expect(err).To(MatchError(ContainSubstring("not a VMDK")))
+		})
+
+		It("extracts nothing when the tarball's VMDK is not a plain top-level file", func() {
+			tarList = "../../etc/evil.vmdk\n/etc/abs.vmdk\nsub/dir.vmdk\nlink\n"
+			_, err := factory.ImportFromPath(localPath, "")
+			Expect(err).To(MatchError(ContainSubstring("found 0")))
+			for _, c := range cmds {
+				Expect(c[:2]).ToNot(Equal([]string{"tar", "-xzf"}))
+			}
 		})
 
 		It("refuses a tarball without exactly one VMDK", func() {

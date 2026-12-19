@@ -10,9 +10,9 @@ The BOSH Libvirt CPI uses libvirt as a unified interface to multiple virtualizat
 
 | Hypervisor | Type | Status | Best For |
 |------------|------|--------|----------|
-| **qemu** (KVM) | Full virtualization | ✅ Stable | Production deployments, best performance |
-| **vbox** (VirtualBox) | Desktop virtualization | ✅ Stable | Development, desktop environments |
-| **lxc** (Containers) | Linux Containers | ✅ Stable | Lightweight workloads, fast startup |
+| **qemu** (KVM) | `qemu:///system` | ✅ Stable | ARM support, good performance |
+| **vbox** (VirtualBox) | `vbox:///session` | ⚠️ Beta (no persistent disks, not in CI) | Development on hosts without KVM |
+| **lxc** (Containers) | `lxc:///` | ✅ Stable | Lightweight containers, fast setup |
 
 ## Configuration Parameters
 

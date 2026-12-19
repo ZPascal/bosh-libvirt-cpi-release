@@ -17,7 +17,7 @@ A BOSH Cloud Provider Interface (CPI) that uses **libvirt** to support multiple 
 | Backend | URI | Use case | Disk format |
 |---------|-----|----------|-------------|
 | QEMU/KVM | `qemu:///system` | Production workloads on KVM-capable Linux hosts | qcow2 |
-| VirtualBox | `vbox:///session` | Desktop development on macOS or Windows (no KVM available) | vmdk |
+| VirtualBox | `vbox:///session` | Development on hosts without KVM (needs libvirt with the vbox driver) | vmdk |
 | LXC | `lxc:///` | Container workloads, low overhead, shared kernel | raw |
 
 See [docs/HYPERVISOR_CONFIGURATION.md](docs/HYPERVISOR_CONFIGURATION.md) for per-backend installation prerequisites and known limitations.
@@ -123,7 +123,7 @@ There is also a reusable workflow, `setup-bosh-director.yml`, that wraps the act
 
 ## CI (contributors)
 
-The project's own pipeline (`.github/workflows/tests.yml` and `e2e.yml`) runs a throwaway director plus smoke test for QEMU and LXC on every push and PR. `backend: vbox` is accepted but needs a self-hosted runner with VirtualBox installed (GitHub-hosted runners cannot build the VirtualBox kernel modules). You do not need it to use the CPI; see [docs/e2e-backends.md](docs/e2e-backends.md).
+The project's own pipeline (`.github/workflows/tests.yml` and `e2e.yml`) runs a throwaway director plus smoke test for QEMU and LXC on every push and PR. `backend: vbox` is accepted by the action and `e2e.yml`, but the pipeline does not run it yet, so the VirtualBox backend has no CI coverage. A hosted `ubuntu-latest` runner can run VirtualBox (see the limits in [docs/e2e-backends.md](docs/e2e-backends.md#virtualbox-on-hosted-runners)); `e2e.yml`'s `runs_on` input selects a self-hosted runner instead. You do not need the pipeline to use the CPI; see [docs/e2e-backends.md](docs/e2e-backends.md).
 
 ## Documentation
 
@@ -161,8 +161,8 @@ The `BackendURI` configuration field determines which virtualization backend lib
 
 | Hypervisor | URI Format | Status | Use Case |
 |------------|-----------|--------|----------|
-| **qemu** (KVM) | `qemu:///system` | ✅ Stable | Production, best performance |
-| **vbox** (VirtualBox) | `vbox:///session` | ✅ Stable | Development, desktop (macOS/Windows) |
+| **qemu** (KVM) | `qemu:///system` | ✅ Stable | ARM support, good performance |
+| **vbox** (VirtualBox) | `vbox:///session` | ⚠️ Beta (no persistent disks, not in CI) | Development on hosts without KVM |
 | **lxc** (Containers) | `lxc:///` | ✅ Stable | Lightweight containers, fast setup |
 
 ## Building

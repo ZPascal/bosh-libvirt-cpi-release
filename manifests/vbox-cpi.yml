@@ -49,7 +49,7 @@ resource_pools:
   stemcell:
     url: ((stemcell_url))
   cloud_properties:
-    memory: 2048
+    memory: 4096
     cpus: 2
     ephemeral_disk: 30000
 

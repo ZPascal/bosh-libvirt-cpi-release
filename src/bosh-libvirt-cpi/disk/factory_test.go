@@ -63,9 +63,9 @@ var _ = Describe("disk.Factory", func() {
 		})
 
 		It("fails without qemu-img rather than give VirtualBox a raw image", func() {
-			var calls []string
+			var calls [][]string
 			runner.ExecuteFunc = func(name string, args ...string) (string, int, error) {
-				calls = append(calls, name)
+				calls = append(calls, append([]string{name}, args...))
 				if name == "qemu-img" {
 					return "qemu-img: not found", 127, errors.New("exit 127")
 				}
@@ -73,7 +73,11 @@ var _ = Describe("disk.Factory", func() {
 			}
 			_, err := factory.CreateFormat(1024, "vmdk")
 			Expect(err).To(MatchError(ContainSubstring("VirtualBox needs qemu-img on the libvirt host")))
-			Expect(calls).ToNot(ContainElement("dd"))
+			for _, c := range calls {
+				Expect(c[0]).ToNot(Equal("dd"))
+			}
+			// The disk's directory is not left behind: nobody knows its id.
+			Expect(calls).To(ContainElement([]string{"rm", "-rf", filepath.Join(tmpDir, "disks", "disk-abc-123")}))
 		})
 
 		It("rejects formats it can't create", func() {

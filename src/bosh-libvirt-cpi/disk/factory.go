@@ -70,10 +70,17 @@ func (f Factory) CreateFormat(size int, format string) (Disk, error) {
 		return nil, bosherr.WrapError(err, "Creating disk parent")
 	}
 
+	// A failure from here on must not leave the disk's directory (and a
+	// partly written image) on the libvirt host: the caller never learns its id.
+	fail := func(err error) (Disk, error) {
+		_, _, _ = f.runner.Execute("rm", "-rf", disk.Path())
+		return nil, err
+	}
+
 	sizeStr := strconv.Itoa(size) + "M"
 	out, _, qemuErr := f.runner.Execute("qemu-img", "create", "-f", format, disk.ImagePath(), sizeStr)
 	if qemuErr != nil && format == "vmdk" {
-		return nil, bosherr.WrapErrorf(qemuErr, "Creating vmdk disk image (VirtualBox needs qemu-img on the libvirt host): %s", out)
+		return fail(bosherr.WrapErrorf(qemuErr, "Creating vmdk disk image (VirtualBox needs qemu-img on the libvirt host): %s", out))
 	}
 	// Without qemu-img, fall back to a sparse raw image via dd (QEMU only).
 	if qemuErr != nil {
@@ -87,17 +94,17 @@ func (f Factory) CreateFormat(size int, format string) (Disk, error) {
 			"seek="+strconv.Itoa(size),
 		)
 		if err != nil {
-			return nil, bosherr.WrapErrorf(err, "Creating disk image (qemu-img failed: %s)", out)
+			return fail(bosherr.WrapErrorf(err, "Creating disk image (qemu-img failed: %s)", out))
 		}
 		format = "raw"
 	} else {
 		if _, _, err := f.runner.Execute("chmod", "0644", disk.ImagePath()); err != nil {
-			return nil, bosherr.WrapError(err, "Setting disk image permissions")
+			return fail(bosherr.WrapError(err, "Setting disk image permissions"))
 		}
 	}
 
 	if err := disk.recordFormat(format); err != nil {
-		return nil, bosherr.WrapError(err, "Recording disk image format")
+		return fail(bosherr.WrapError(err, "Recording disk image format"))
 	}
 
 	return disk, nil

@@ -173,16 +173,20 @@ runs:
     if: inputs.backend == 'vbox'
     shell: bash
     run: |
+      # qemu-utils: the CPI creates the VMDK ephemeral disks and converts the
+      # stemcell's VMDK with qemu-img on this host, and fails without it.
+      # virtualbox-dkms + the running kernel's headers build vboxdrv for the
+      # runner's kernel (the packages the hosted-runner probe verified).
       sudo apt-get update
-      sudo apt-get install -y virtualbox libvirt-daemon-system libvirt-daemon-driver-vbox libvirt-dev
-      # Load VirtualBox kernel modules required by libvirt-vbox
-      sudo modprobe -a vboxdrv vboxnetflt vboxnetadp || true
+      sudo apt-get install -y "linux-headers-$(uname -r)" virtualbox virtualbox-dkms \
+        libvirt-daemon-system libvirt-daemon-driver-vbox libvirt-dev qemu-utils
+      # Fail here, not at `hostonlyif create`, when the kernel modules are missing.
+      sudo modprobe -a vboxdrv vboxnetflt vboxnetadp
       sudo systemctl start libvirtd
       sudo usermod -aG libvirt "$USER"
-      sudo usermod -aG vboxusers "$USER"
-      # Initialize VBoxSVC COM server in the current user session so that
-      # vbox:///session is accessible to the libvirt-vbox driver
-      VBoxManage list vms || true
+      # Every VirtualBox call runs as root (the CPI reaches libvirt over SSH as
+      # root), so nothing needs initializing in the runner user's session.
+
       # The VMs' network: the host-only interface vboxnet0 (the CPI's
       # `network`), with the runner at 192.168.56.1. The director's IP is
       # static, from its agent settings, so no DHCP reservation is needed.

@@ -196,10 +196,13 @@ var _ = Describe("VM (integration)", func() {
 			// "": the host's architecture, which VirtualBox runs natively.
 			sc, err := stemcellFac.ImportFromPath(image, "")
 			Expect(err).ToNot(HaveOccurred())
+			// Safety nets for a failing spec; deleting again below is a no-op.
+			defer sc.Delete() //nolint:errcheck
 
 			cloudProps := apiv1.CloudPropsImpl{RawMessage: json.RawMessage(`{"memory": 256, "cpus": 1, "ephemeral_disk": 1000}`)}
 			v, err := vmFactory.Create(apiv1.NewAgentID("agent-vbox-integration-1"), sc, cloudProps, apiv1.Networks{}, apiv1.VMEnv{})
 			Expect(err).ToNot(HaveOccurred())
+			defer v.Delete() //nolint:errcheck
 			Expect(v.ID().AsString()).To(HavePrefix("vm-"))
 
 			Expect(v.Delete()).To(Succeed())

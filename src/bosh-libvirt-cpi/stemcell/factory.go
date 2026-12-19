@@ -263,6 +263,9 @@ func (f Factory) upload(imagePath, stemcellPath string) error {
 		}
 	case "vmdk":
 		if err := f.importVMDK(imagePath, dstImage); err != nil {
+			// Nobody learns this stemcell's id: don't leave its directory, or
+			// a partly converted image, on the libvirt host.
+			_, _, _ = f.runner.Execute("rm", "-rf", stemcellPath)
 			return err
 		}
 	default:
@@ -314,7 +317,25 @@ func (f Factory) importVMDK(imagePath, dstImage string) error {
 		if err := f.runner.Upload(imagePath, tarball); err != nil {
 			return bosherr.WrapError(err, "Uploading stemcell image to host")
 		}
-		if out, _, err := f.runner.Execute("tar", "-xzf", tarball, "-C", staging); err != nil {
+		// Extract only the VMDK member, by name from the listing. Extracting
+		// everything would let a crafted tarball plant a symlink and then write
+		// a file through it, and it keeps the archive's other members (and
+		// their ownership) off the host. Plain `tar -t`/`-x` flags work on both
+		// GNU tar and bsdtar (macOS hosts).
+		listing, _, err := f.runner.Execute("tar", "-tzf", tarball)
+		if err != nil {
+			return bosherr.WrapErrorf(err, "Listing the stemcell image on host: %s", listing)
+		}
+		var members []string
+		for _, line := range strings.Split(listing, "\n") {
+			if name := strings.TrimSpace(line); isPlainVMDKMember(name) {
+				members = append(members, name)
+			}
+		}
+		if len(members) != 1 {
+			return bosherr.Errorf("Expected one VMDK in the stemcell image (a vSphere stemcell), found %d", len(members))
+		}
+		if out, _, err := f.runner.Execute("tar", "-xzf", tarball, "-C", staging, "--", members[0]); err != nil {
 			return bosherr.WrapErrorf(err, "Extracting stemcell image on host: %s", out)
 		}
 		// Regular files only: a symlink in the tarball could point anywhere.
@@ -322,9 +343,10 @@ func (f Factory) importVMDK(imagePath, dstImage string) error {
 		if err != nil {
 			return bosherr.WrapErrorf(err, "Finding the VMDK in the stemcell image: %s", out)
 		}
+		// The runner's output is stdout followed by stderr: keep only the paths.
 		var vmdks []string
 		for _, line := range strings.Split(out, "\n") {
-			if line = strings.TrimSpace(line); line != "" {
+			if line = strings.TrimSpace(line); strings.HasPrefix(line, staging+"/") {
 				vmdks = append(vmdks, line)
 			}
 		}
@@ -350,6 +372,14 @@ func (f Factory) importVMDK(imagePath, dstImage string) error {
 	return nil
 }
 
+// isPlainVMDKMember reports whether a tar member name is a VMDK at the
+// archive's top level: no directory part, no "." or ".." and no leading "-".
+func isPlainVMDKMember(name string) bool {
+	name = strings.TrimPrefix(name, "./")
+	return strings.HasSuffix(name, ".vmdk") && !strings.ContainsAny(name, "/\\") &&
+		!strings.HasPrefix(name, "-") && name != ".vmdk"
+}
+
 // vmdkInfo is the part of `qemu-img info --output=json` checkStandaloneVMDK
 // looks at.
 type vmdkInfo struct {
@@ -372,8 +402,10 @@ func (f Factory) checkStandaloneVMDK(path string) error {
 	if err != nil {
 		return bosherr.WrapErrorf(err, "Inspecting stemcell VMDK: %s", out)
 	}
+	// The runner's output is stdout followed by stderr: decode the JSON value
+	// at its start and ignore whatever qemu-img printed to stderr after it.
 	var info vmdkInfo
-	if err := json.Unmarshal([]byte(out), &info); err != nil {
+	if err := json.NewDecoder(strings.NewReader(out)).Decode(&info); err != nil {
 		return bosherr.WrapError(err, "Parsing qemu-img info of the stemcell VMDK")
 	}
 	if info.Format != "vmdk" {

@@ -12,11 +12,16 @@ on:
         required: false
         type: string
         default: v7.10.8
+      runs_on:
+        description: 'Runner label. The Director lives on this runner. Use a self-hosted runner for a VirtualBox host that ubuntu-latest does not cover.'
+        required: false
+        type: string
+        default: ubuntu-latest
 
 jobs:
   e2e:
     name: E2E Tests (${{ inputs.backend }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 240
 
     steps:
@@ -123,9 +128,12 @@ jobs:
           exit 1
         fi
         echo "Blobstore ready"
-        timeout 300 bosh -e "${BOSH_ENV_ALIAS}" upload-release \
-          https://bosh.io/d/github.com/cloudfoundry/bosh?v=283.1.3 \
-          --sha1 91a350d377e9185fbc950a1168073eb1e3207eae \
+        # The VMs are on a host-only network (vboxnet0) with no route to the
+        # internet, and `upload-release <url>` makes the Director download the
+        # release itself. Fetch it on the runner and upload the file instead.
+        curl -fsSL "https://bosh.io/d/github.com/cloudfoundry/bosh?v=283.1.3" -o /tmp/bosh-release.tgz
+        echo "91a350d377e9185fbc950a1168073eb1e3207eae  /tmp/bosh-release.tgz" | sha1sum -c -
+        timeout 600 bosh -e "${BOSH_ENV_ALIAS}" upload-release /tmp/bosh-release.tgz \
           --client admin --client-secret admin-password
 
     - name: Deploy smoke test
