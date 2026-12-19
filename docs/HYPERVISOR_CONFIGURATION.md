@@ -109,6 +109,32 @@ sudo usermod -aG kvm $USER
 
 ### VirtualBox (Development)
 
+**Version pairing (libvirt ↔ VirtualBox).** libvirt's vbox driver is built
+against specific VirtualBox API versions and refuses any other. A mismatch
+surfaces only when connecting, as `internal error: unable to initialize
+VirtualBox driver API`, even though the packages install cleanly.
+
+| libvirt | VirtualBox | Status |
+|---|---|---|
+| 8.0.0 (Ubuntu 22.04) | 7.1.2 | **Does not work**: the daemon logs `Libvirt doesn't support VirtualBox API version 7001002` |
+| 8.0.0 (Ubuntu 22.04) | 7.0.x and older | Not tested here. libvirt 8.0 predates the 7.0 SDK support, so expect 6.1 at most |
+| a release with the 7.0 SDK (added upstream in early 2023, libvirt 9.x; check your release's `NEWS`) | 7.0.x | Supported upstream by the release notes, "compile tested only" when it landed; not tested with this CPI |
+| 12.0 | 6.1 onwards | The libvirt 12.0 driver documentation says "any VirtualBox version from 6.1 onwards"; 7.1 is not named explicitly, and this has not been tested with this CPI |
+| Ubuntu 26.04's libvirt | 7.2.6 (Ubuntu archive) | VirtualBox itself starts a VM on a hosted runner (CI probe); the libvirt vbox connection was **not** part of that probe |
+
+Only the first row is a verified result. Choose the pair before installing
+anything and check it on the host before the first deployment:
+
+```bash
+virsh -c vbox:///session list --all          # must print a table, not an error
+# on failure, the reason is in the daemon log:
+LIBVIRT_LOG_FILTERS="1:vbox" LIBVIRT_LOG_OUTPUTS="1:stderr" libvirtd --timeout 30 &
+virsh -c vbox:///session list
+```
+
+Sources: [libvirt vbox driver documentation](https://libvirt.org/drvvbox.html),
+[the patch series adding the 7.0 SDK](https://listman.redhat.com/archives/libvir-list/2023-January/237326.html).
+
 **Prerequisites** on the libvirt host:
 ```bash
 # VirtualBox, libvirt's vbox driver, and qemu-img (qemu-utils), which the CPI
