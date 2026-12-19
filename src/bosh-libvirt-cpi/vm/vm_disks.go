@@ -122,7 +122,11 @@ func (vm VMImpl) hotplugPersistentDisk(disk bdisk.Disk) (apiv1.DiskHint, bool, e
 
 	// Backends that can't hot-plug keep the legacy path; check before touching
 	// any attachment records.
-	if _, err := vm.domBuilder.BuildPersistentDiskXML(disk.ImagePath(), "qcow2", persistentDiskTargets[0], serial); errors.Is(err, driver.ErrPersistentDiskUnsupported) {
+	_, probeErr := vm.domBuilder.BuildPersistentDiskXML(disk.ImagePath(), "qcow2", persistentDiskTargets[0], serial)
+	if errors.Is(probeErr, driver.ErrPersistentDiskUnavailable) {
+		return apiv1.DiskHint{}, true, bosherr.WrapErrorf(probeErr, "Attaching disk '%s'", disk.ID().AsString())
+	}
+	if errors.Is(probeErr, driver.ErrPersistentDiskUnsupported) {
 		return apiv1.DiskHint{}, false, nil
 	}
 

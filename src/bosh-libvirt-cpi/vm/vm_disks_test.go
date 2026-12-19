@@ -91,6 +91,22 @@ var _ = Describe("VMImpl disk operations", func() {
 			Expect(cmds).ToNot(ContainElement("ls"))
 		})
 
+		It("fails at once, saving nothing, when the guest can't reach persistent disks (VirtualBox)", func() {
+			unavailable := vm.NewVMImpl(
+				apiv1.NewVMCID("vm-1"), vm.NewStore(tmpDir, runner),
+				apiv1.NewStemcellAPIVersion(&stubCallContext{version: 2}), drv,
+				&driverfakes.FakeDomainBuilder{PersistentDiskXMLErr: driver.ErrPersistentDiskUnavailable},
+				logger,
+			)
+			disk := diskfakes.NewFakeDisk("disk-1")
+			disk.ImagePathResult = "/disks/disk-1/disk.img"
+			runner.PutCalls = nil
+
+			_, err := unavailable.AttachDisk(disk)
+			Expect(err).To(MatchError(ContainSubstring("persistent disks are not available on this backend")))
+			Expect(runner.PutCalls).To(BeEmpty())
+		})
+
 		It("saves attachment and returns hint with image path", func() {
 			disk := diskfakes.NewFakeDisk("disk-1")
 			disk.ImagePathResult = "/disks/disk-1/disk.img"

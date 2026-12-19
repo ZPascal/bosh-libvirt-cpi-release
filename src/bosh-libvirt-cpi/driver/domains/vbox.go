@@ -78,6 +78,8 @@ func (b VBoxDomainBuilder) BuildStemcellDomain(id, _, _ string, _ driver.Host) (
 	return xml, nil
 }
 
+// BuildPersistentDiskXML always fails: a VirtualBox guest cannot see the host's
+// image path, and the libvirt vbox driver has no hot-plug for it.
 func (b VBoxDomainBuilder) BuildPersistentDiskXML(imagePath, format, target, serial string) (string, error) {
-	return "", driver.ErrPersistentDiskUnsupported
+	return "", driver.ErrPersistentDiskUnavailable
 }

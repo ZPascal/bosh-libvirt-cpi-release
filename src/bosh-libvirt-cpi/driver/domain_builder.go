@@ -6,6 +6,12 @@ import "errors"
 // cannot hot-plug a persistent disk into a running domain.
 var ErrPersistentDiskUnsupported = errors.New("persistent disks are not supported by this backend")
 
+// ErrPersistentDiskUnavailable is returned by domain builders whose guests
+// cannot reach a persistent disk at all, neither hot-plugged nor through the
+// legacy host image path (which only LXC's shared filesystem makes visible).
+// Attaching a disk fails with it instead of leaving the agent to time out.
+var ErrPersistentDiskUnavailable = errors.New("persistent disks are not available on this backend: the guest cannot reach the disk image")
+
 // VMDomainProps holds backend-agnostic VM parameters for domain building.
 type VMDomainProps struct {
 	CPUs     int
