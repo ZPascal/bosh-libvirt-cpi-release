@@ -1,0 +1,26 @@
+---
+# Gives the deployed director's CPI the SSH connection to the libvirt host,
+# which it reaches from inside its VirtualBox VM at libvirt_host (the host's
+# address on vboxnet0).
+#
+# The libvirt_cpi job spec's properties are top-level (host, username, ...),
+# so they are set at the instance group's level. Setting them as job-level
+# properties instead would make BOSH render the job from those alone and drop
+# the instance group's agent.mbus, nats and store_dir, and the deployed CPI
+# would reject its config ("Must provide non-empty Mbus").
+#
+# VirtualBox VMs boot from their disk image, so the inject_* mechanism the
+# LXC/ext4 backends use (writing cpi-inject.json into the VM's rootfs) does
+# not apply here.
+- type: replace
+  path: /instance_groups/name=bosh/properties/host?
+  value: ((libvirt_host))
+- type: replace
+  path: /instance_groups/name=bosh/properties/username?
+  value: ((libvirt_username))
+- type: replace
+  path: /instance_groups/name=bosh/properties/private_key?
+  value: ((libvirt_private_key))
+- type: replace
+  path: /instance_groups/name=bosh/properties/host_key?
+  value: ((libvirt_host_key))

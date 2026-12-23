@@ -16,6 +16,7 @@ type FakeRunner struct {
 	UploadFunc func(srcDir, dstDir string) error
 
 	PutContents map[string][]byte // keyed by path; populated by Put calls
+	PutCalls    []string          // paths of every Put call, in order
 	PutErr      error
 
 	// GetResult, if non-nil, is returned for every Get call regardless of path.
@@ -45,6 +46,7 @@ func (r *FakeRunner) Put(path string, contents []byte) error {
 		r.PutContents = make(map[string][]byte)
 	}
 	r.PutContents[path] = contents
+	r.PutCalls = append(r.PutCalls, path)
 	return r.PutErr
 }
 

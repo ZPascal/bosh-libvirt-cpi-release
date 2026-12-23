@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       backend:
-        description: 'Virtualization backend: qemu or lxc'
+        description: 'Virtualization backend: qemu, lxc or vbox'
         required: true
         type: string
       bosh_cli_version:

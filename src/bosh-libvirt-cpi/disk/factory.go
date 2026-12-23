@@ -42,7 +42,21 @@ func NewFactory(
 	}
 }
 
+// Create creates a qcow2 disk image of size MiB, or a raw one when qemu-img
+// is missing on the libvirt host.
 func (f Factory) Create(size int) (Disk, error) {
+	return f.CreateFormat(size, "qcow2")
+}
+
+// CreateFormat creates a disk image of size MiB in format: "qcow2" (raw when
+// qemu-img is missing on the libvirt host) or "vmdk" (for VirtualBox, which
+// can't open the qcow2 v3 images qemu-img creates by default; it needs
+// qemu-img).
+func (f Factory) CreateFormat(size int, format string) (Disk, error) {
+	if format != "qcow2" && format != "vmdk" {
+		return nil, bosherr.Errorf("Unsupported disk image format '%s'", format)
+	}
+
 	id, err := f.uuidGen.Generate()
 	if err != nil {
 		return nil, bosherr.WrapError(err, "Generating disk id")
@@ -56,10 +70,19 @@ func (f Factory) Create(size int) (Disk, error) {
 		return nil, bosherr.WrapError(err, "Creating disk parent")
 	}
 
+	// A failure from here on must not leave the disk's directory (and a
+	// partly written image) on the libvirt host: the caller never learns its id.
+	fail := func(err error) (Disk, error) {
+		_, _, _ = f.runner.Execute("rm", "-rf", disk.Path())
+		return nil, err
+	}
+
 	sizeStr := strconv.Itoa(size) + "M"
-	// Try qemu-img first (produces qcow2 for QEMU/KVM); fall back to dd (raw).
-	format := "qcow2"
-	out, _, qemuErr := f.runner.Execute("qemu-img", "create", "-f", "qcow2", disk.ImagePath(), sizeStr)
+	out, _, qemuErr := f.runner.Execute("qemu-img", "create", "-f", format, disk.ImagePath(), sizeStr)
+	if qemuErr != nil && format == "vmdk" {
+		return fail(bosherr.WrapErrorf(qemuErr, "Creating vmdk disk image (VirtualBox needs qemu-img on the libvirt host): %s", out))
+	}
+	// Without qemu-img, fall back to a sparse raw image via dd (QEMU only).
 	if qemuErr != nil {
 		// Fall back to sparse raw image via dd.
 		_, _, err = f.runner.Execute(
@@ -71,17 +94,17 @@ func (f Factory) Create(size int) (Disk, error) {
 			"seek="+strconv.Itoa(size),
 		)
 		if err != nil {
-			return nil, bosherr.WrapErrorf(err, "Creating disk image (qemu-img failed: %s)", out)
+			return fail(bosherr.WrapErrorf(err, "Creating disk image (qemu-img failed: %s)", out))
 		}
 		format = "raw"
 	} else {
 		if _, _, err := f.runner.Execute("chmod", "0644", disk.ImagePath()); err != nil {
-			return nil, bosherr.WrapError(err, "Setting disk image permissions")
+			return fail(bosherr.WrapError(err, "Setting disk image permissions"))
 		}
 	}
 
 	if err := disk.recordFormat(format); err != nil {
-		return nil, bosherr.WrapError(err, "Recording disk image format")
+		return fail(bosherr.WrapError(err, "Recording disk image format"))
 	}
 
 	return disk, nil

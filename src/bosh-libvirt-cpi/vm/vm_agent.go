@@ -1,6 +1,8 @@
 package vm
 
 import (
+	"encoding/json"
+
 	apiv1 "github.com/cloudfoundry/bosh-cpi-go/apiv1"
 	bosherr "github.com/cloudfoundry/bosh-utils/errors"
 )
@@ -38,9 +40,19 @@ func (vm VMImpl) reconfigureAgent(agentEnvFunc func(apiv1.AgentEnv)) error {
 
 	agentEnvFunc(agentEnv)
 
-	newContents, err := vm.configureAgent(agentEnv)
+	newContents, err := agentEnv.AsBytes()
 	if err != nil {
-		return err
+		return bosherr.WrapError(err, "Marshalling agent env")
+	}
+
+	// Keep top-level keys that apiv1.AgentEnv does not model (e.g. the local
+	// blobstore injected for VBox config drives), otherwise they would be
+	// dropped from env.json/env.iso on every disk attach/detach.
+	newContents = preserveUnknownAgentEnvKeys(prevContents, newContents)
+
+	err = vm.store.Put("env.json", newContents)
+	if err != nil {
+		return bosherr.WrapError(err, "Updating agent env")
 	}
 
 	isoBytes, err := ISO9660{FileName: "ENV", Contents: newContents}.Bytes()
@@ -54,4 +66,31 @@ func (vm VMImpl) reconfigureAgent(agentEnvFunc func(apiv1.AgentEnv)) error {
 	}
 
 	return nil
+}
+
+// preserveUnknownAgentEnvKeys copies top-level keys present in prev but absent
+// from next into next. On any JSON error next is returned unchanged.
+func preserveUnknownAgentEnvKeys(prev, next []byte) []byte {
+	var prevMap, nextMap map[string]json.RawMessage
+	if err := json.Unmarshal(prev, &prevMap); err != nil {
+		return next
+	}
+	if err := json.Unmarshal(next, &nextMap); err != nil {
+		return next
+	}
+	changed := false
+	for k, v := range prevMap {
+		if _, ok := nextMap[k]; !ok {
+			nextMap[k] = v
+			changed = true
+		}
+	}
+	if !changed {
+		return next
+	}
+	merged, err := json.Marshal(nextMap)
+	if err != nil {
+		return next
+	}
+	return merged
 }

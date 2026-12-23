@@ -1,0 +1,37 @@
+---
+azs:
+- name: z1
+  cloud_properties: {}
+
+vm_types:
+- name: default
+  cloud_properties:
+    memory: 2048
+    cpus: 2
+    ephemeral_disk: 10240
+
+disk_types:
+- name: default
+  disk_size: 5120
+  cloud_properties: {}
+
+# The VirtualBox host-only network vboxnet0 (the CPI's `network`), with the
+# host at .1 and the director at .6 (manifests/vbox-cpi.yml in CI).
+networks:
+- name: default
+  type: manual
+  subnets:
+  - range: 192.168.56.0/24
+    gateway: 192.168.56.1
+    dns: [8.8.8.8]
+    az: z1
+    static: [192.168.56.20]
+    reserved: [192.168.56.0, 192.168.56.1, 192.168.56.2-192.168.56.19, 192.168.56.30-192.168.56.254]
+    cloud_properties: {}
+
+compilation:
+  workers: 1
+  reuse_compilation_vms: true
+  az: z1
+  vm_type: default
+  network: default

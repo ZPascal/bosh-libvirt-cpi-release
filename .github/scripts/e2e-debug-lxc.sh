@@ -74,6 +74,10 @@ case "$PHASE" in
     ;;
 
   deploy)
+    echo "=== libvirtd: state, restarts and journal (did it crash or exit?) ==="
+    systemctl show libvirtd -p ActiveState -p SubState -p NRestarts -p ExecMainStatus -p ExecMainCode --no-pager 2>/dev/null || true
+    sudo journalctl -u libvirtd --no-pager -n 80 2>/dev/null || true
+    sudo coredumpctl list libvirtd --no-pager 2>/dev/null || echo "(no libvirtd core dumps)"
     echo "=== bosh deploy failed - dumping last task log ==="
     TASK_ID=$(bosh -e ${BOSH_ENV_ALIAS} tasks --client admin --client-secret admin-password --recent=1 --json 2>/dev/null | python3 -c "import sys,json; t=json.load(sys.stdin).get('Tables',[{}])[0].get('Rows',[]); print(t[0].get('id','')) if t else ''" 2>/dev/null || echo "")
     [ -n "$TASK_ID" ] && bosh -e ${BOSH_ENV_ALIAS} task "$TASK_ID" --client admin --client-secret admin-password 2>/dev/null | tail -100 || true

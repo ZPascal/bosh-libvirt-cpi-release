@@ -29,7 +29,7 @@ type Disk interface {
 	Delete() error
 
 	// Format returns the image format of ImagePath() recorded at creation:
-	// "qcow2" (qemu-img) or "raw" (the dd fallback).
+	// "qcow2" (qemu-img), "raw" (the dd fallback) or "vmdk" (VirtualBox).
 	Format() (string, error)
 }
 
