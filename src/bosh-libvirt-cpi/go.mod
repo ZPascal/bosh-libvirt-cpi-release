@@ -7,7 +7,7 @@ require (
 	github.com/cloudfoundry/bosh-utils v0.0.681
 	github.com/onsi/ginkgo v1.16.5
 	github.com/onsi/gomega v1.47.1
-	golang.org/x/crypto v0.61.0
+	golang.org/x/crypto v0.62.0
 	libvirt.org/go/libvirt v1.12010.0
 )
 
