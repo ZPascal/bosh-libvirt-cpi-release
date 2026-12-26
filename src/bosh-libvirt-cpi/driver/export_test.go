@@ -6,4 +6,6 @@ var (
 	DiskTargetFromXML = diskTargetFromXML
 	DomainHasTarget   = domainHasTarget
 	DomainDiskTargets = domainDiskTargets
+	RemoveDomain      = removeDomain
+	NormalizeLookup   = normalizeLookupErr
 )

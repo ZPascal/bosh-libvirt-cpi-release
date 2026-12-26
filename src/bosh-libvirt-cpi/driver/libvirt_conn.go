@@ -2,6 +2,7 @@ package driver
 
 import (
 	"errors"
+	"slices"
 
 	libvirt "libvirt.org/go/libvirt"
 )
@@ -57,11 +58,48 @@ func (c *LibvirtConnImpl) DomainDefineXML(xml string) (*libvirt.Domain, error) {
 	return c.conn.DomainDefineXML(xml)
 }
 func (c *LibvirtConnImpl) LookupDomainByName(id string) (*libvirt.Domain, error) {
-	return c.conn.LookupDomainByName(id)
+	dom, err := c.conn.LookupDomainByName(id)
+	if err != nil {
+		return nil, normalizeLookupErr(id, err, c.domainNames)
+	}
+	return dom, nil
+}
+
+func (c *LibvirtConnImpl) domainNames() ([]string, error) {
+	domains, err := c.conn.ListAllDomains(0)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(domains))
+	for i := range domains {
+		name, err := domains[i].GetName()
+		_ = domains[i].Free()
+		if err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, nil
 }
 func (c *LibvirtConnImpl) LookupStoragePoolByName(name string) (*libvirt.StoragePool, error) {
 	return c.conn.LookupStoragePoolByName(name)
 }
 func (c *LibvirtConnImpl) Close() (int, error) {
 	return c.conn.Close()
+}
+
+// normalizeLookupErr turns a lookup failure that has no reported cause into
+// ERR_NO_DOMAIN, provided names shows the domain is absent. The VirtualBox
+// driver fails lookups of missing domains this way, which would otherwise make
+// deleting an already deleted VM fail.
+func normalizeLookupErr(id string, err error, names func() ([]string, error)) error {
+	var lverr libvirt.Error
+	if !errors.As(err, &lverr) || lverr.Code != libvirt.ERR_INTERNAL_ERROR || lverr.Domain != libvirt.FROM_NONE {
+		return err
+	}
+	listed, listErr := names()
+	if listErr != nil || slices.Contains(listed, id) {
+		return err
+	}
+	return libvirt.Error{Code: libvirt.ERR_NO_DOMAIN, Domain: libvirt.FROM_DOM, Message: "domain '" + id + "' not found"}
 }

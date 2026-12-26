@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	boshlog "github.com/cloudfoundry/bosh-utils/logger"
@@ -141,14 +142,43 @@ func (d LibvirtDriver) DestroyDomain(id string) error {
 
 func (d LibvirtDriver) destroyDomain(id string) error {
 	d.logger.Debug(d.logTag, "Destroying domain '%s'", id)
-	return d.withDomain(id, func(dom *libvirt.Domain) error {
-		if err := dom.Destroy(); err != nil {
-			if !errors.Is(err, libvirt.ERR_NO_DOMAIN) && !isNotRunning(err) {
+	return d.withDomain(id, func(dom *libvirt.Domain) error { return removeDomain(dom, lockedRetryDelay) })
+}
+
+// removableDomain is the part of *libvirt.Domain that removeDomain needs.
+type removableDomain interface {
+	Destroy() error
+	IsActive() (bool, error)
+	Undefine() error
+}
+
+const (
+	lockedRetryDelay = 500 * time.Millisecond
+	lockedAttempts   = 20
+)
+
+// removeDomain stops dom if necessary and undefines it. VirtualBox fails to
+// destroy a machine that is already off, and keeps one locked for a moment
+// after powering it off.
+func removeDomain(dom removableDomain, retryDelay time.Duration) error {
+	if err := dom.Destroy(); err != nil {
+		if !errors.Is(err, libvirt.ERR_NO_DOMAIN) && !isNotRunning(err) {
+			if active, activeErr := dom.IsActive(); activeErr != nil || active {
 				return err
 			}
 		}
-		return dom.Undefine()
-	})
+	}
+	err := dom.Undefine()
+	for attempt := 1; attempt < lockedAttempts && isLocked(err); attempt++ {
+		time.Sleep(retryDelay)
+		err = dom.Undefine()
+	}
+	return err
+}
+
+// isLocked reports whether err is VirtualBox refusing to touch a locked machine.
+func isLocked(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "while it is locked")
 }
 
 func (d LibvirtDriver) RebootDomain(id string) error {
