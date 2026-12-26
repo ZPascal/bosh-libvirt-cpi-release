@@ -77,6 +77,9 @@ func (vm VMImpl) ConfigureNICs(networks apiv1.Networks) error {
 	return nil
 }
 
+// vmdkRootDiskName is the file name of a VirtualBox VM's clone of the stemcell disk.
+const vmdkRootDiskName = "root.vmdk"
+
 func (vm VMImpl) Delete() error {
 	err := vm.HaltIfRunning()
 	if err != nil {
@@ -86,6 +89,12 @@ func (vm VMImpl) Delete() error {
 	err = vm.driver.DestroyDomain(vm.cid.AsString())
 	if err != nil && !vm.driver.IsMissingDomainErr(err) {
 		return bosherr.WrapErrorf(err, "Destroying VM domain '%s'", vm.cid.AsString())
+	}
+
+	if vm.domBuilder.DiskImageFormat() == "vmdk" {
+		// VirtualBox keeps the clone in its media registry after the domain is
+		// gone. This fails harmlessly if the clone was never made.
+		_, _, _ = vm.store.runner.Execute("VBoxManage", "closemedium", "disk", vm.store.Path(vmdkRootDiskName))
 	}
 
 	return vm.store.Delete()

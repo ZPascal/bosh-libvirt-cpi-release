@@ -233,6 +233,12 @@ func (f Factory) Create(
 	// backend's rootfs preparation lives in its own method; on failure Create
 	// cleans up the partially-created VM, just as the inline code used to.
 	switch f.domBuilder.DiskImageFormat() {
+	case "vmdk":
+		disks.RootDisk, err = f.cloneRootDisk(vmID, stemcell)
+		if err != nil {
+			f.cleanUpPartialCreate(vm)
+			return nil, err
+		}
 	case "dir":
 		disks, err = f.provisionLXCRootfs(vmID, stemcell, ephemeralDisk, initialAgentEnv, vmProps)
 		if err != nil {
@@ -304,6 +310,26 @@ func (f Factory) Create(
 	}
 
 	return vm, nil
+}
+
+// cloneRootDisk gives a VirtualBox VM its own copy of the stemcell disk: a
+// shared image is locked by whichever VM runs first and collects its writes.
+// The clone has to be made by VirtualBox, which rejects a plain file copy
+// because it carries the same disk UUID.
+func (f Factory) cloneRootDisk(vmID string, stemcell bstem.Stemcell) (string, error) {
+	vmDir := filepath.Join(f.opts.DirPath, vmID)
+	rootDisk := filepath.Join(vmDir, vmdkRootDiskName)
+
+	if _, _, err := f.runner.Execute("mkdir", "-p", vmDir); err != nil {
+		return "", bosherr.WrapError(err, "Creating VM dir")
+	}
+
+	out, _, err := f.runner.Execute("VBoxManage", "clonemedium", "disk", stemcell.ImagePath(), rootDisk, "--format", "VMDK")
+	if err != nil {
+		return "", bosherr.WrapErrorf(err, "Cloning stemcell disk: %s", out)
+	}
+
+	return rootDisk, nil
 }
 
 // provisionLXCRootfs prepares the per-VM rootfs for the LXC (dir) backend:
