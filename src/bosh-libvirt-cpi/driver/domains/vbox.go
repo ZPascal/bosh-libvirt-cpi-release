@@ -23,6 +23,7 @@ func (b VBoxDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
   <vcpu>%d</vcpu>
   <os><type>hvm</type></os>
   <devices>
+    <controller type='ide' model='piix4'/>
     <disk type='file' device='disk'>
       <source file='%s'/>
       <target dev='sda' bus='ide'/>
@@ -46,6 +47,7 @@ func (b VBoxDomainBuilder) BuildStemcellDomain(id string, imagePath string) (str
   <vcpu>1</vcpu>
   <os><type>hvm</type></os>
   <devices>
+    <controller type='ide' model='piix4'/>
     <disk type='file' device='disk'>
       <source file='%s'/>
       <target dev='sda' bus='ide'/>

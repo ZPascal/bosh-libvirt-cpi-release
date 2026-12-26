@@ -33,6 +33,13 @@ var _ = Describe("VBoxDomainBuilder", func() {
 			Expect(xml).To(ContainSubstring("/eph.vmdk"))
 		})
 
+		It("sets an IDE controller model, which libvirt requires to define VirtualBox domains", func() {
+			xml, err := builder.BuildDomain("vm-ide", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
+				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk"})
+			Expect(err).To(BeNil())
+			Expect(xml).To(ContainSubstring("<controller type='ide' model='piix4'/>"))
+		})
+
 		It("includes a network interface using the default network when Network is empty", func() {
 			xml, err := builder.BuildDomain("vm-vbox-net", driver.VMDomainProps{CPUs: 1, MemoryMB: 512},
 				driver.DomainDiskPaths{RootDisk: "/r.vmdk", EphemeralDisk: "/e.vmdk"})
@@ -81,6 +88,12 @@ var _ = Describe("VBoxDomainBuilder", func() {
 			Expect(err).To(BeNil())
 			Expect(xml).To(ContainSubstring("sc-123"))
 			Expect(xml).To(ContainSubstring("/image.vmdk"))
+		})
+
+		It("sets an IDE controller model", func() {
+			xml, err := builder.BuildStemcellDomain("sc-ide", "/img.vmdk")
+			Expect(err).To(BeNil())
+			Expect(xml).To(ContainSubstring("<controller type='ide' model='piix4'/>"))
 		})
 
 		It("uses vbox domain type", func() {
