@@ -233,6 +233,10 @@ ports, the only controller VirtualBox can hot-plug, and `attach_disk` and
 its port (`BOSHSATA0`–`BOSHSATA3`). VMs created before SATA support have no
 ports; recreate them to attach a disk.
 
+`reboot_vm` presses the VM's power button, waits up to two minutes for the guest
+to power off and starts it again; a guest that stays on is reset. VirtualBox's
+own reboot is only a reset, which loses unwritten files.
+
 ## Performance Tuning
 
 ### QEMU/KVM Optimization

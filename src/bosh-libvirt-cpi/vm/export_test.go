@@ -1,5 +1,7 @@
 package vm
 
+import "time"
+
 // InjectMbusCertForTest exposes injectMbusCert for unit tests only.
 func (f Factory) InjectMbusCertForTest(envBytes []byte) []byte {
 	return f.injectMbusCert(envBytes)
@@ -24,4 +26,12 @@ func RenderLXCInitForTest(name string) string {
 		StaticIP   string
 		MonitStub  string
 	}{"10.0.0.2/24", "10.0.0.1", "10.0.0.2", ""}))
+}
+
+// SetVBoxRebootTiming shortens the waits of a VirtualBox reboot and returns a
+// function restoring them.
+func SetVBoxRebootTiming(timeout, interval time.Duration) func() {
+	oldTimeout, oldInterval := vboxShutdownTimeout, vboxPollInterval
+	vboxShutdownTimeout, vboxPollInterval = timeout, interval
+	return func() { vboxShutdownTimeout, vboxPollInterval = oldTimeout, oldInterval }
 }
