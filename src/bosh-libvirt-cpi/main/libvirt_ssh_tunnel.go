@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -14,6 +15,36 @@ import (
 
 const libvirtSockPath = "/var/run/libvirt/libvirt-sock"
 
+// remoteLibvirt returns the socket of the daemon serving backendURI on a host
+// where the SSH user has uid, and the URI that reaches it through localSock.
+// VirtualBox machines belong to a user, so a vbox:///session URI means that
+// user's virtvboxd rather than the system daemon.
+func remoteLibvirt(backendURI, uid, localSock string) (socket, uri string) {
+	u, err := url.Parse(backendURI)
+	if err != nil {
+		u = &url.URL{} // rejected by FactoryOpts.Validate
+	}
+	scheme, _, _ := strings.Cut(u.Scheme, "+")
+
+	socket, path := libvirtSockPath, "/system"
+	if scheme == "vbox" && u.Path == "/session" {
+		socket, path = "/run/user/"+uid+"/libvirt/virtvboxd-sock", u.Path
+	}
+	return socket, fmt.Sprintf("%s+unix://%s?socket=%s", scheme, path, localSock)
+}
+
+// remoteUID returns the numeric ID of the SSH user.
+func remoteUID(client *ssh.Client) (string, error) {
+	session, err := client.NewSession()
+	if err != nil {
+		return "", err
+	}
+	defer session.Close() //nolint:errcheck
+
+	out, err := session.Output("id -u")
+	return strings.TrimSpace(string(out)), err
+}
+
 // sshLibvirtURI establishes an SSH connection to host, forwards the remote
 // libvirt Unix socket to a local temp socket, and returns the local
 // libvirt URI (e.g. "qemu+unix:///system?socket=/tmp/lv-<pid>.sock") plus
@@ -22,7 +53,7 @@ const libvirtSockPath = "/var/run/libvirt/libvirt-sock"
 // When host is empty it returns ("", noop, nil) so the caller can always
 // use the return value without branching.
 func sshLibvirtURI(
-	scheme, host string, port int,
+	backendURI, host string, port int,
 	username, privateKeyPEM, hostKeyLine string,
 	logger boshlog.Logger,
 ) (uri string, cleanup func(), err error) {
@@ -56,6 +87,12 @@ func sshLibvirtURI(
 		return "", cleanup, fmt.Errorf("SSH dial %s:%d: %w", host, sshPort, err)
 	}
 
+	uid, err := remoteUID(sshClient)
+	if err != nil {
+		_ = sshClient.Close()
+		return "", cleanup, fmt.Errorf("reading the SSH user's ID: %w", err)
+	}
+
 	tmpSock := fmt.Sprintf("/tmp/libvirt-cpi-%d.sock", os.Getpid())
 	_ = os.Remove(tmpSock) // remove stale socket from previous run
 	ln, err := net.Listen("unix", tmpSock)
@@ -70,25 +107,22 @@ func sshLibvirtURI(
 		_ = os.Remove(tmpSock)
 	}
 
-	go serveTunnel(ln, sshClient, logger)
-
-	// Build the libvirt URI: <scheme>+unix:///system?socket=<tmpSock>
-	baseScheme := strings.Split(scheme, "+")[0]
-	localURI := fmt.Sprintf("%s+unix:///system?socket=%s", baseScheme, tmpSock)
+	socket, localURI := remoteLibvirt(backendURI, uid, tmpSock)
+	go serveTunnel(ln, sshClient, socket, logger)
 
 	return localURI, cleanup, nil
 }
 
 // serveTunnel accepts connections on ln and bridges each one to the remote
 // libvirt Unix socket via the SSH client.
-func serveTunnel(ln net.Listener, sshClient *ssh.Client, logger boshlog.Logger) {
+func serveTunnel(ln net.Listener, sshClient *ssh.Client, socket string, logger boshlog.Logger) {
 	for {
 		local, err := ln.Accept()
 		if err != nil {
 			// listener closed - normal shutdown
 			return
 		}
-		remote, err := sshClient.Dial("unix", libvirtSockPath)
+		remote, err := sshClient.Dial("unix", socket)
 		if err != nil {
 			logger.Error("libvirt-ssh-tunnel", "Dial remote socket: %s", err)
 			_ = local.Close()

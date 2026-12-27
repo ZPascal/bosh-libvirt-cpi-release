@@ -2,7 +2,6 @@ package main
 
 import (
 	"flag"
-	"net/url"
 	"os"
 
 	"github.com/cloudfoundry/bosh-cpi-go/rpc"
@@ -38,9 +37,8 @@ func main() {
 
 	libvirtURI := config.BackendURI
 	if config.Host != "" {
-		u, _ := url.Parse(config.BackendURI)
 		tunnelURI, cleanupTunnel, tunnelErr := sshLibvirtURI(
-			u.Scheme, config.Host, config.Port,
+			config.BackendURI, config.Host, config.Port,
 			config.Username, config.PrivateKey, config.HostKey,
 			logger,
 		)
