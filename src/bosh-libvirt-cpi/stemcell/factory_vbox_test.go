@@ -1,6 +1,7 @@
 package stemcell_test
 
 import (
+	"os"
 	"strings"
 
 	. "github.com/onsi/ginkgo"
@@ -22,11 +23,15 @@ var _ = Describe("stemcell.Factory with VirtualBox", func() {
 	var (
 		commands []string
 		found    string
+		dir      string // the stemcell store; the factory creates directories in it
 		factory  stemcell.Factory
 	)
 
 	BeforeEach(func() {
-		commands, found = nil, "/store/stemcells/sc-1/unpacked/image-disk1.vmdk\n"
+		var err error
+		dir, err = os.MkdirTemp("", "stemcell-vbox-test")
+		Expect(err).ToNot(HaveOccurred())
+		commands, found = nil, dir+"/sc-1/unpacked/image-disk1.vmdk\n"
 		logger := boshlog.NewLogger(boshlog.LevelNone)
 		runner := &driverfakes.FakeRunner{ExecuteFunc: func(path string, args ...string) (string, int, error) {
 			commands = append(commands, path+" "+strings.Join(args, " "))
@@ -36,19 +41,21 @@ var _ = Describe("stemcell.Factory with VirtualBox", func() {
 			return "", 0, nil
 		}}
 		factory = stemcell.NewFactory(
-			stemcell.FactoryOpts{DirPath: "/store/stemcells"},
+			stemcell.FactoryOpts{DirPath: dir},
 			&driverfakes.FakeDriver{}, &driverfakes.FakeDomainBuilder{DiskImageFormatResult: "vmdk"},
 			runner, boshsys.NewOsFileSystem(logger), fixedUUID{}, nil, logger)
 	})
+
+	AfterEach(func() { Expect(os.RemoveAll(dir)).To(Succeed()) })
 
 	It("unpacks the vSphere image and converts its disk", func() {
 		s, err := factory.ImportFromPath("/tmp/image", "")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(s.ID()).To(Equal(apiv1.NewStemcellCID("sc-1")))
-		Expect(commands).To(ContainElement("tar -xzf /store/stemcells/sc-1/image.tgz -C /store/stemcells/sc-1/unpacked"))
-		Expect(commands).To(ContainElement("VBoxManage clonemedium disk /store/stemcells/sc-1/unpacked/image-disk1.vmdk /store/stemcells/sc-1/image.vmdk --format VMDK"))
-		Expect(commands).To(ContainElement("VBoxManage closemedium disk /store/stemcells/sc-1/unpacked/image-disk1.vmdk"))
-		Expect(commands).To(ContainElement("rm -rf /store/stemcells/sc-1/unpacked"))
+		Expect(commands).To(ContainElement("tar -xzf " + dir + "/sc-1/image.tgz -C " + dir + "/sc-1/unpacked"))
+		Expect(commands).To(ContainElement("VBoxManage clonemedium disk " + dir + "/sc-1/unpacked/image-disk1.vmdk " + dir + "/sc-1/image.vmdk --format VMDK"))
+		Expect(commands).To(ContainElement("VBoxManage closemedium disk " + dir + "/sc-1/unpacked/image-disk1.vmdk"))
+		Expect(commands).To(ContainElement("rm -rf " + dir + "/sc-1/unpacked"))
 	})
 
 	It("fails when the image holds no disk", func() {
@@ -62,8 +69,8 @@ var _ = Describe("stemcell.Factory with VirtualBox", func() {
 		Expect(err).ToNot(HaveOccurred())
 		Expect(s.Delete()).To(Succeed())
 		Expect(commands).To(Equal([]string{
-			"VBoxManage closemedium disk /store/stemcells/sc-1/image.vmdk",
-			"rm -rf /store/stemcells/sc-1",
+			"VBoxManage closemedium disk " + dir + "/sc-1/image.vmdk",
+			"rm -rf " + dir + "/sc-1",
 		}))
 	})
 })
