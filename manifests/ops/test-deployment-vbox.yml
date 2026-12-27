@@ -1,0 +1,34 @@
+# Moves the smoke test onto the VirtualBox host-only network, with the
+# ubuntu-jammy vSphere stemcell.
+- type: replace
+  path: /stemcells/alias=default/os
+  value: ubuntu-jammy
+
+- type: replace
+  path: /instance_groups/name=nats/networks/name=default/static_ips
+  value: [192.168.56.20]
+
+- type: replace
+  path: /variables/name=nats_server_certificate/options/alternative_names
+  value: [192.168.56.20]
+
+# A real stemcell runs real monit, so the nats job needs bpm beside it, and
+# bosh_nats_sync needs a Director login. LXC and QEMU replace monit with a stub.
+- type: replace
+  path: /releases/-
+  value:
+    name: bpm
+    version: latest
+
+- type: replace
+  path: /instance_groups/name=nats/jobs/-
+  value:
+    name: bpm
+    release: bpm
+
+- type: replace
+  path: /instance_groups/name=nats/jobs/name=nats/properties/nats/director_account?
+  value:
+    user: admin
+    password: ((director_password))
+    ca_cert: ((director_ca))
