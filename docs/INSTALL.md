@@ -319,6 +319,13 @@ Keep this output - you will need it as the `libvirt_host_key` variable in your m
 
 The repo ships with ops files that wire the SSH credentials into the deployed Director's CPI config. When the Director's CPI binary runs inside the Director VM it reads `inject_*` fields that override the connection for child deployments:
 
+First build the release tarball that `manifests/local-release.yml` points at. The release ships the Go toolchain it compiles with; `bin/fetch-blobs` downloads and verifies it (once per clone):
+
+```bash
+bin/fetch-blobs
+bosh create-release --force --tarball /tmp/bosh-libvirt-cpi.tgz
+```
+
 ```bash
 bosh create-env manifests/qemu-cpi.yml \
   -o manifests/ops/qemu-local.yml \

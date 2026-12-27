@@ -8,11 +8,14 @@ fi
 
 source ${pkg_dir}/bosh/compile.env
 
-# Install libvirt development headers and runtime library so CGO can compile
-# and link against libvirt.  pkg-config is required by the libvirt Go bindings.
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y --no-install-recommends libvirt-dev libvirt0 pkg-config patchelf
+# CGO needs the libvirt headers and pkg-config, and the bundling below patchelf.
+# Install them unless this machine has them already, which also lets
+# `bosh create-env` compile without root.
+if ! { command -v patchelf && pkg-config --exists libvirt; } >/dev/null; then
+  export DEBIAN_FRONTEND=noninteractive
+  apt-get update -qq
+  apt-get install -y --no-install-recommends libvirt-dev libvirt0 pkg-config patchelf
+fi
 
 export CGO_ENABLED=1
 
@@ -45,9 +48,12 @@ copy_deps() {
   done
 }
 
-# Seed from libvirt.so.0 and its siblings (qemu/lxc drivers).
-for libname in libvirt.so.0 libvirt-qemu.so.0 libvirt-lxc.so.0; do
-  libpath=$(ldconfig -p 2>/dev/null | awk -v n="$libname" '$0 ~ n {print $NF}' | head -1 || true)
+# Seed from libvirt.so.0 and its siblings, preferring the libvirt the binary was
+# built against: a machine can have a second, older one in the system paths.
+libvirt_libdir=$(pkg-config --variable=libdir libvirt)
+for libname in libvirt.so.0 libvirt-admin.so.0 libvirt-qemu.so.0 libvirt-lxc.so.0; do
+  libpath="$libvirt_libdir/$libname"
+  [ -f "$libpath" ] || libpath=$(ldconfig -p 2>/dev/null | awk -v n="$libname" '$0 ~ n {print $NF}' | head -1 || true)
   [ -z "$libpath" ] && libpath=$(find /usr/lib /usr/local/lib -name "$libname" 2>/dev/null | head -1 || true)
   if [ -n "$libpath" ]; then
     copy_deps "$libpath" "${BOSH_INSTALL_TARGET}/lib"

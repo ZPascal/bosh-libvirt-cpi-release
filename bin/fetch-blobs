@@ -1,0 +1,29 @@
+#!/bin/bash
+# Downloads the Go toolchain that packages/golang-1-linux ships, so compiling the
+# release needs neither a Go installation nor access to go.dev. Run it before
+# `bosh create-release` or `bosh create-env`. The release's blobstore is local
+# and not committed, so every clone fetches its own copy.
+#
+# To update Go: change version and sha256 here (from https://go.dev/dl/), the
+# file name in packages/golang-1-linux/spec and the entry in config/blobs.yml.
+set -euo pipefail
+
+version=1.27.0
+sha256=675c26c449cbb18fc24b74650de1eabbae6e16f64326fd85a283fb3b58280685
+file=go${version}.linux-amd64.tar.gz
+
+blob="$(cd "$(dirname "$0")/.." && pwd)/blobs/golang/$file"
+
+check() { echo "$sha256  $1" | { sha256sum -c - 2>/dev/null || shasum -a 256 -c -; } >/dev/null; }
+
+if [ -f "$blob" ] && check "$blob"; then
+  echo "$file already present"
+  exit 0
+fi
+
+mkdir -p "$(dirname "$blob")"
+trap 'rm -f "$blob.part"' EXIT
+curl -fsSL --retry 3 "https://dl.google.com/go/$file" -o "$blob.part"
+check "$blob.part" || { echo "checksum mismatch for $file" >&2; exit 1; }
+mv "$blob.part" "$blob"
+echo "fetched $file"

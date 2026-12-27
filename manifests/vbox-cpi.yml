@@ -8,12 +8,11 @@
 #   - a host-only network (vboxnet0, 192.168.56.1) routed to the internet (NAT)
 #   - an SSH server on 192.168.56.1 that accepts the CPI's key
 #
-# The Director VM compiles the release, and packages/golang-1-linux expects Go in
-# /usr/local/go, which a stemcell does not have. As in CI
-# (.github/actions/e2e-host-setup), that package needs patching to provide Go
-# before creating the release.
+# The release ships Go, fetched once by bin/fetch-blobs. The Director VM still
+# installs the libvirt headers with apt while compiling.
 #
 # Usage:
+#   bin/fetch-blobs
 #   bosh create-release --force --tarball /tmp/bosh-libvirt-cpi.tgz
 #   bosh create-env manifests/vbox-cpi.yml -o manifests/local-release.yml \
 #     --state vbox-state.json --vars-store vbox-creds.yml \
