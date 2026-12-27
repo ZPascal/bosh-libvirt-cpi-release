@@ -228,6 +228,96 @@ var _ = Describe("LibvirtDriver", func() {
 		})
 	})
 
+	Describe("Host", func() {
+		caps := func(arch, guests string) string {
+			return "<capabilities><host><uuid>x</uuid><cpu><arch>" + arch + "</arch><model>m</model></cpu></host>" +
+				guests + "</capabilities>"
+		}
+		guest := func(arch string, domains ...string) string {
+			g := "<guest><os_type>hvm</os_type><arch name='" + arch + "'><wordsize>64</wordsize>"
+			for _, d := range domains {
+				g += "<domain type='" + d + "'/>"
+			}
+			return g + "</arch></guest>"
+		}
+
+		It("reports the libvirt host's CPU architecture", func() {
+			for _, arch := range []string{"x86_64", "aarch64", "ppc64le"} {
+				conn.GetCapabilitiesResult = caps(arch, "")
+				host, err := d.Host()
+				Expect(err).ToNot(HaveOccurred())
+				Expect(host.Arch).To(Equal(arch))
+			}
+		})
+
+		It("offers KVM only when libvirt has a kvm domain for the host's architecture", func() {
+			both := []string{"aarch64", "x86_64"}
+			conn.GetCapabilitiesResult = caps("aarch64", guest("aarch64", "qemu", "kvm")+guest("x86_64", "qemu"))
+			Expect(d.Host()).To(Equal(driver.Host{Arch: "aarch64", KVM: true, GuestArches: both}))
+
+			// An aarch64 cloud VM or CI runner without /dev/kvm.
+			conn.GetCapabilitiesResult = caps("aarch64", guest("aarch64", "qemu")+guest("x86_64", "qemu"))
+			Expect(d.Host()).To(Equal(driver.Host{Arch: "aarch64", GuestArches: both}))
+
+			// KVM for another architecture doesn't count.
+			conn.GetCapabilitiesResult = caps("aarch64", guest("x86_64", "kvm"))
+			Expect(d.Host()).To(Equal(driver.Host{Arch: "aarch64", GuestArches: []string{"x86_64"}}))
+		})
+
+		It("lists the architectures libvirt has a QEMU emulator for, and the libvirt version", func() {
+			lxc := "<guest><os_type>exe</os_type><arch name='aarch64'><domain type='lxc'/></arch></guest>"
+			conn.GetCapabilitiesResult = caps("aarch64", guest("x86_64", "qemu")+lxc)
+			conn.GetLibVersionResult = 10000000
+			host, err := d.Host()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(host.GuestArches).To(Equal([]string{"x86_64"}), "LXC (exe) guests aren't QEMU emulators")
+			Expect(host.CanEmulate("aarch64")).To(BeFalse())
+			Expect(host.LibvirtVersion).To(Equal(uint32(10000000)))
+			Expect(host.LibvirtAtLeast(7, 1)).To(BeTrue())
+		})
+
+		It("reconnects when libvirtd dropped the connection", func() {
+			conn.GetCapabilitiesErr = libvirt.Error{Code: libvirt.ERR_SYSTEM_ERROR, Domain: libvirt.FROM_RPC}
+			conn.OnReconnect = func() {
+				conn.GetCapabilitiesErr = nil
+				conn.GetCapabilitiesResult = caps("x86_64", guest("x86_64", "kvm"))
+			}
+			Expect(d.Host()).To(Equal(driver.Host{Arch: "x86_64", KVM: true, GuestArches: []string{"x86_64"}}))
+			Expect(conn.ReconnectCalls).To(Equal(1))
+		})
+
+		It("returns the capabilities error", func() {
+			conn.GetCapabilitiesErr = errors.New("connection lost")
+			_, err := d.Host()
+			Expect(err).To(MatchError(ContainSubstring("connection lost")))
+		})
+
+		It("fails when the capabilities have no host arch", func() {
+			conn.GetCapabilitiesResult = "<capabilities><host/></capabilities>"
+			_, err := d.Host()
+			Expect(err).To(HaveOccurred())
+		})
+	})
+
+	Describe("free PCIe root ports", func() {
+		It("counts the root ports no device sits on", func() {
+			xml := `<domain><devices>
+  <disk><address type='pci' domain='0x0000' bus='0x01' slot='0x00' function='0x0'/></disk>
+  <interface><address type='pci' domain='0x0000' bus='0x02' slot='0x00' function='0x0'/></interface>
+  <controller type='pci' index='0' model='pcie-root'/>
+  <controller type='pci' index='1' model='pcie-root-port'><address type='pci' bus='0x00' slot='0x01'/></controller>
+  <controller type='pci' index='2' model='pcie-root-port'><address type='pci' bus='0x00' slot='0x02'/></controller>
+  <controller type='pci' index='3' model='pcie-root-port'><address type='pci' bus='0x00' slot='0x03'/></controller>
+  <controller type='pci' index='4' model='pcie-root-port'><address type='pci' bus='0x00' slot='0x04'/></controller>
+</devices></domain>`
+			Expect(driver.FreePCIeRootPorts(xml)).To(Equal(2))
+		})
+
+		It("has no root-port limit on a machine without root ports", func() {
+			Expect(driver.FreePCIeRootPorts(`<domain><devices><disk><address type='pci' bus='0x00' slot='0x04'/></disk></devices></domain>`)).To(Equal(-1))
+		})
+	})
+
 	Describe("CreateStorageVol", func() {
 		It("returns error when pool not found", func() {
 			conn.LookupStoragePoolByNameErr = errors.New("pool not found")

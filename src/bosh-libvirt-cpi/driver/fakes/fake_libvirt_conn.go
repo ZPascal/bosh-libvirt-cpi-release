@@ -13,6 +13,12 @@ type FakeLibvirtConn struct {
 
 	LookupStoragePoolByNameErr error
 
+	GetCapabilitiesResult string
+	GetCapabilitiesErr    error
+
+	GetLibVersionResult uint32
+	GetLibVersionErr    error
+
 	// ReconnectCalls counts Reconnect invocations; ReconnectErr is returned
 	// from Reconnect; OnReconnect (if set) runs on each successful Reconnect.
 	ReconnectCalls int
@@ -57,4 +63,12 @@ func (c *FakeLibvirtConn) LookupStoragePoolByName(name string) (*libvirt.Storage
 
 func (c *FakeLibvirtConn) Close() (int, error) {
 	return 0, nil
+}
+
+func (c *FakeLibvirtConn) GetCapabilities() (string, error) {
+	return c.GetCapabilitiesResult, c.GetCapabilitiesErr
+}
+
+func (c *FakeLibvirtConn) GetLibVersion() (uint32, error) {
+	return c.GetLibVersionResult, c.GetLibVersionErr
 }

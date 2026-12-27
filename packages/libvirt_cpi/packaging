@@ -24,7 +24,6 @@ cd ${BOSH_COMPILE_TARGET}/bosh-libvirt-cpi
 mkdir -p ${BOSH_INSTALL_TARGET}/bin
 mkdir -p ${BOSH_INSTALL_TARGET}/lib
 
-export GOARCH=amd64
 export GOOS=linux
 
 go build -mod=vendor -o ${BOSH_INSTALL_TARGET}/bin/cpi ./main/*.go

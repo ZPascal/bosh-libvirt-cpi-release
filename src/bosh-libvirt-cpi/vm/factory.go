@@ -173,6 +173,26 @@ func (f Factory) Create(
 		return nil, err
 	}
 
+	// The guest runs the stemcell's architecture; the libvirt host decides
+	// between KVM and emulation (the CPI may reach libvirt over SSH). Check it
+	// before creating any disk, so a stemcell the backend can't run (e.g. one
+	// imported before architectures were checked) fails without leaking one.
+	host, err := f.driver.Host()
+	if err != nil {
+		return nil, bosherr.WrapError(err, "Reading the libvirt host's capabilities")
+	}
+	stemcellArch, err := stemcell.Architecture()
+	if err != nil {
+		return nil, bosherr.WrapError(err, "Reading stemcell architecture")
+	}
+	arch, err := driver.CheckGuestArch(f.domBuilder, stemcellArch, host)
+	if err != nil {
+		return nil, bosherr.WrapError(err, "Checking the stemcell's architecture")
+	}
+	if f.domBuilder.DiskImageFormat() != "dir" && f.domBuilder.DiskImageFormat() != "vmdk" && driver.EmulatesNative(arch, host) {
+		f.logger.Warn(f.logTag, "libvirt on the %s host offers no KVM: the VM is emulated (TCG) and runs many times slower. Check that /dev/kvm exists and is accessible to libvirt", host.Arch)
+	}
+
 	idInternal, err := f.uuidGen.Generate()
 	if err != nil {
 		return nil, bosherr.WrapError(err, "Generating VM id")
@@ -209,27 +229,36 @@ func (f Factory) Create(
 		return nil, bosherr.WrapError(err, "Creating ephemeral disk")
 	}
 
-	// The agent resolves the ephemeral disk at bootstrap. Kernel-boot guests use
-	// virtio device resolution (see configureAgentForVirtioDisks), so they need
-	// the guest device (vdb in the domain XML), not the image path on the host.
-	ephemeralHint := apiv1.NewDiskHintFromString(ephemeralDisk.ImagePath())
-	if f.domBuilder.DiskImageFormat() == "ext4" {
-		ephemeralHint = apiv1.NewDiskHintFromString("/dev/vdb")
-	}
-	if vbox {
-		ephemeralHint = apiv1.NewDiskHintFromString(vboxEphemeralHint)
-	}
-
-	// Until its attachment is recorded, deleting the VM does not remove the
-	// ephemeral disk, so failures have to do that themselves.
+	// From here on a failure removes the VM and then its ephemeral disk, which
+	// deleting the VM only does once the attachment is recorded. A domain that
+	// couldn't be removed may still use the disk, so it stays.
 	cleanUp := func() {
-		f.cleanUpPartialCreate(vm)
+		if !f.cleanUpPartialCreate(vm) {
+			return
+		}
 		if vbox {
 			_, _, _ = f.runner.Execute("VBoxManage", "closemedium", "disk", ephemeralDisk.ImagePath())
 		}
 		if err := ephemeralDisk.Delete(); err != nil {
-			f.logger.Error(f.logTag, "Failed to delete the ephemeral disk: %s", err)
+			f.logger.Error(f.logTag, "Failed to clean up the ephemeral disk of a partially created VM: %s", err)
 		}
+	}
+
+	// The agent resolves the ephemeral disk at bootstrap. Kernel-boot guests use
+	// virtio device resolution (see configureAgentForVirtioDisks), so they need
+	// the guest device (vdb in the domain XML), not the image path on the host.
+	// LXC guests have no ephemeral device and can't see the host path: an agent
+	// with virtio resolution would wait for it (newer agents then abort
+	// bootstrap). An empty hint means no ephemeral disk; /var/vcap/data stays
+	// on the rootfs (provisionLXCRootfs).
+	ephemeralHint := apiv1.NewDiskHintFromString(ephemeralDisk.ImagePath())
+	switch f.domBuilder.DiskImageFormat() {
+	case "ext4":
+		ephemeralHint = apiv1.NewDiskHintFromString("/dev/vdb")
+	case "dir":
+		ephemeralHint = apiv1.NewDiskHintFromString("")
+	case "vmdk":
+		ephemeralHint = apiv1.NewDiskHintFromString(vboxEphemeralHint)
 	}
 
 	// Build initial agent env, persist for later use by the agent.
@@ -327,6 +356,8 @@ func (f Factory) Create(
 		Network:  f.opts.Network,
 		MAC:      vmMAC,
 		Kernel:   vmProps.Kernel,
+		Arch:     arch,
+		Host:     host,
 	}
 
 	xml, err := f.domBuilder.BuildDomain(vmID, domainProps, disks)
@@ -355,7 +386,7 @@ func (f Factory) Create(
 	}
 
 	// Track ephemeral disk attachment for later DiskIDs accounting.
-	err = vm.AttachEphemeralDisk(ephemeralDisk)
+	err = vm.AttachEphemeralDisk(ephemeralDisk, ephemeralHint)
 	if err != nil {
 		cleanUp()
 		return nil, bosherr.WrapError(err, "Recording ephemeral disk attachment")
@@ -1001,11 +1032,15 @@ func (f Factory) provisionExt4Rootfs(
 	}, nil
 }
 
-func (f Factory) cleanUpPartialCreate(vm VM) {
+// cleanUpPartialCreate deletes a partially created VM and reports whether it
+// is gone.
+func (f Factory) cleanUpPartialCreate(vm VM) bool {
 	err := vm.Delete()
 	if err != nil {
 		f.logger.Error(f.logTag, "Failed to clean up partially created VM: %s", err)
+		return false
 	}
+	return true
 }
 
 func (f Factory) newVM(cid apiv1.VMCID) VMImpl {

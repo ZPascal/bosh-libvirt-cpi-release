@@ -9,3 +9,6 @@ var (
 	RemoveDomain      = removeDomain
 	NormalizeLookup   = normalizeLookupErr
 )
+
+// FreePCIeRootPorts exposes freePCIeRootPorts to the external test package.
+var FreePCIeRootPorts = freePCIeRootPorts

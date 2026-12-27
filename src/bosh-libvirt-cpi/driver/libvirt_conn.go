@@ -12,6 +12,8 @@ type LibvirtConn interface {
 	DomainDefineXML(xml string) (*libvirt.Domain, error)
 	LookupDomainByName(id string) (*libvirt.Domain, error)
 	LookupStoragePoolByName(name string) (*libvirt.StoragePool, error)
+	GetCapabilities() (string, error)
+	GetLibVersion() (uint32, error)
 	Close() (int, error)
 	// Reconnect re-opens the connection after libvirtd dropped it.
 	Reconnect() error
@@ -84,6 +86,10 @@ func (c *LibvirtConnImpl) domainNames() ([]string, error) {
 func (c *LibvirtConnImpl) LookupStoragePoolByName(name string) (*libvirt.StoragePool, error) {
 	return c.conn.LookupStoragePoolByName(name)
 }
+func (c *LibvirtConnImpl) GetCapabilities() (string, error) {
+	return c.conn.GetCapabilities()
+}
+
 func (c *LibvirtConnImpl) Close() (int, error) {
 	return c.conn.Close()
 }
@@ -102,4 +108,8 @@ func normalizeLookupErr(id string, err error, names func() ([]string, error)) er
 		return err
 	}
 	return libvirt.Error{Code: libvirt.ERR_NO_DOMAIN, Domain: libvirt.FROM_DOM, Message: "domain '" + id + "' not found"}
+}
+
+func (c *LibvirtConnImpl) GetLibVersion() (uint32, error) {
+	return c.conn.GetLibVersion()
 }

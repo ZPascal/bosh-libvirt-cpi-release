@@ -42,7 +42,7 @@ var _ = Describe("stemcell.Factory with VirtualBox", func() {
 	})
 
 	It("unpacks the vSphere image and converts its disk", func() {
-		s, err := factory.ImportFromPath("/tmp/image")
+		s, err := factory.ImportFromPath("/tmp/image", "")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(s.ID()).To(Equal(apiv1.NewStemcellCID("sc-1")))
 		Expect(commands).To(ContainElement("tar -xzf /store/stemcells/sc-1/image.tgz -C /store/stemcells/sc-1/unpacked"))
@@ -53,7 +53,7 @@ var _ = Describe("stemcell.Factory with VirtualBox", func() {
 
 	It("fails when the image holds no disk", func() {
 		found = ""
-		_, err := factory.ImportFromPath("/tmp/image")
+		_, err := factory.ImportFromPath("/tmp/image", "")
 		Expect(err).To(MatchError(ContainSubstring("no .vmdk")))
 	})
 
