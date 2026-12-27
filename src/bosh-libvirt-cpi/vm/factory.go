@@ -182,6 +182,26 @@ func (f Factory) Create(
 	cid := apiv1.NewVMCID(vmID)
 
 	vm := f.newVM(cid)
+	vbox := f.domBuilder.DiskImageFormat() == "vmdk"
+
+	// The agent matches network settings to its interface by MAC address, so a
+	// VirtualBox VM's address has to be known before the settings are written.
+	vboxMAC := vmProps.MAC
+	if vbox {
+		if vboxMAC == "" {
+			b := make([]byte, 3)
+			if _, err := rand.Read(b); err != nil {
+				return nil, bosherr.WrapError(err, "Generating MAC address")
+			}
+			vboxMAC = fmt.Sprintf("08:00:27:%02x:%02x:%02x", b[0], b[1], b[2])
+		}
+		// The domain has a single interface.
+		if len(networks) == 1 {
+			for _, net := range networks {
+				net.SetMAC(vboxMAC)
+			}
+		}
+	}
 
 	// Create ephemeral disk before defining the domain so we can reference it.
 	ephemeralDisk, err := f.diskFactory.Create(vmProps.EphemeralDisk)
@@ -195,6 +215,21 @@ func (f Factory) Create(
 	ephemeralHint := apiv1.NewDiskHintFromString(ephemeralDisk.ImagePath())
 	if f.domBuilder.DiskImageFormat() == "ext4" {
 		ephemeralHint = apiv1.NewDiskHintFromString("/dev/vdb")
+	}
+	if vbox {
+		ephemeralHint = apiv1.NewDiskHintFromString(vboxEphemeralHint)
+	}
+
+	// Until its attachment is recorded, deleting the VM does not remove the
+	// ephemeral disk, so failures have to do that themselves.
+	cleanUp := func() {
+		f.cleanUpPartialCreate(vm)
+		if vbox {
+			_, _, _ = f.runner.Execute("VBoxManage", "closemedium", "disk", ephemeralDisk.ImagePath())
+		}
+		if err := ephemeralDisk.Delete(); err != nil {
+			f.logger.Error(f.logTag, "Failed to delete the ephemeral disk: %s", err)
+		}
 	}
 
 	// Build initial agent env, persist for later use by the agent.
@@ -218,7 +253,7 @@ func (f Factory) Create(
 
 	err = vm.ConfigureAgent(initialAgentEnv)
 	if err != nil {
-		f.cleanUpPartialCreate(vm)
+		cleanUp()
 		return nil, bosherr.WrapError(err, "Initial agent configuration")
 	}
 
@@ -236,19 +271,29 @@ func (f Factory) Create(
 	case "vmdk":
 		disks.RootDisk, err = f.cloneRootDisk(vmID, stemcell)
 		if err != nil {
-			f.cleanUpPartialCreate(vm)
+			cleanUp()
 			return nil, err
 		}
+		envBytes, err := initialAgentEnv.AsBytes()
+		if err != nil {
+			cleanUp()
+			return nil, bosherr.WrapError(err, "Marshalling agent env")
+		}
+		if err := vm.writeSettingsISO(envBytes); err != nil {
+			cleanUp()
+			return nil, err
+		}
+		disks.ConfigISO = vm.store.Path(settingsISOName)
 	case "dir":
 		disks, err = f.provisionLXCRootfs(vmID, stemcell, ephemeralDisk, initialAgentEnv, vmProps)
 		if err != nil {
-			f.cleanUpPartialCreate(vm)
+			cleanUp()
 			return nil, err
 		}
 	case "ext4":
 		disks, err = f.provisionExt4Rootfs(vmID, stemcell, ephemeralDisk, initialAgentEnv)
 		if err != nil {
-			f.cleanUpPartialCreate(vm)
+			cleanUp()
 			return nil, err
 		}
 	}
@@ -267,7 +312,7 @@ func (f Factory) Create(
 	// Without a MAC the interface element is omitted and the container has no
 	// network connectivity, so the agent can never reach NATS.
 	// If cloud_properties does not specify a mac, generate one from crypto/rand.
-	vmMAC := vmProps.MAC
+	vmMAC := vboxMAC
 	if vmMAC == "" && f.domBuilder.DiskImageFormat() == "dir" {
 		b := make([]byte, 5)
 		if _, randErr := rand.Read(b); randErr == nil {
@@ -286,26 +331,39 @@ func (f Factory) Create(
 
 	xml, err := f.domBuilder.BuildDomain(vmID, domainProps, disks)
 	if err != nil {
-		f.cleanUpPartialCreate(vm)
+		cleanUp()
 		return nil, bosherr.WrapError(err, "Building domain XML")
 	}
 
 	err = f.driver.DefineDomain(xml)
 	if err != nil {
-		f.cleanUpPartialCreate(vm)
+		cleanUp()
 		return nil, bosherr.WrapError(err, "Defining domain")
+	}
+
+	// vSphere stemcells boot only with EFI, and libvirt's VirtualBox driver
+	// cannot set the firmware.
+	if vbox {
+		if out, _, err := f.runner.Execute("VBoxManage", "modifyvm", vmID, "--firmware", "efi"); err != nil {
+			cleanUp()
+			return nil, bosherr.WrapErrorf(err, "Setting EFI firmware: %s", out)
+		}
+		if err := vm.addVBoxDiskPorts(); err != nil {
+			cleanUp()
+			return nil, err
+		}
 	}
 
 	// Track ephemeral disk attachment for later DiskIDs accounting.
 	err = vm.AttachEphemeralDisk(ephemeralDisk)
 	if err != nil {
-		f.cleanUpPartialCreate(vm)
+		cleanUp()
 		return nil, bosherr.WrapError(err, "Recording ephemeral disk attachment")
 	}
 
 	err = vm.Start()
 	if err != nil {
-		f.cleanUpPartialCreate(vm)
+		cleanUp()
 		return nil, bosherr.WrapError(err, "Starting VM")
 	}
 
@@ -952,7 +1010,12 @@ func (f Factory) cleanUpPartialCreate(vm VM) {
 
 func (f Factory) newVM(cid apiv1.VMCID) VMImpl {
 	store := NewStore(filepath.Join(f.opts.DirPath, cid.AsString()), f.runner)
-	return NewVMImpl(cid, store, f.stemcellAPIVersion, f.driver, f.domBuilder, f.logger)
+	vm := NewVMImpl(cid, store, f.stemcellAPIVersion, f.driver, f.domBuilder, f.logger)
+	if f.domBuilder.DiskImageFormat() == "vmdk" {
+		// The settings ISO is all the agent gets, so add what it needs to start.
+		vm.completeSettings = func(env []byte) []byte { return f.injectMbusCert(addBlobstoreToEnv(env)) }
+	}
+	return vm
 }
 
 // addBlobstoreToEnv injects a local blobstore config into the agent env JSON.

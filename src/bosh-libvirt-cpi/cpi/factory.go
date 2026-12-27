@@ -122,6 +122,9 @@ func (f Factory) New(ctx apiv1.CallContext) (apiv1.CPI, error) {
 		stemcellsOpts, d, domBuilder, runner, f.fs, f.uuidGen, f.compressor, f.logger)
 
 	disks := bdisk.NewFactory(f.opts.DisksDir(), f.uuidGen, d, runner, f.logger)
+	if domBuilder.DiskImageFormat() == "vmdk" {
+		disks = disks.WithVMDK()
+	}
 
 	vmsOpts := bvm.FactoryOpts{
 		DirPath:       f.opts.VMsDir(),
@@ -142,7 +145,7 @@ func (f Factory) New(ctx apiv1.CallContext) (apiv1.CPI, error) {
 		f.opts.Agent, apiv1.NewStemcellAPIVersion(ctx), f.logger)
 
 	return CPI{
-		NewMisc(),
+		NewMisc(u.Scheme),
 		NewStemcells(stemcells, stemcells),
 		NewVMs(stemcells, vms, vms),
 		NewDisks(disks, disks, vms),

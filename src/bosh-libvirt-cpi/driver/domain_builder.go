@@ -28,6 +28,8 @@ type DomainDiskPaths struct {
 	// EphemeralFormat is the image format of EphemeralDisk ("qcow2" or "raw");
 	// empty means qcow2.
 	EphemeralFormat string
+	// ConfigISO is the agent settings ISO to insert as a CD-ROM (VirtualBox only).
+	ConfigISO string
 }
 
 // DomainBuilder produces libvirt XML domain definitions for a specific backend.

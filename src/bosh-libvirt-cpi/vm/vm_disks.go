@@ -63,7 +63,8 @@ func diskSerial(cid apiv1.DiskCID) string {
 }
 
 func (vm VMImpl) attachDisk(disk bdisk.Disk, ephemeral bool) (apiv1.DiskHint, error) {
-	if !ephemeral {
+	vbox := vm.domBuilder.DiskImageFormat() == "vmdk"
+	if !ephemeral && !vbox {
 		hint, handled, err := vm.hotplugPersistentDisk(disk)
 		if handled || err != nil {
 			return hint, err
@@ -71,6 +72,15 @@ func (vm VMImpl) attachDisk(disk bdisk.Disk, ephemeral bool) (apiv1.DiskHint, er
 	}
 
 	hint := apiv1.NewDiskHintFromString(disk.ImagePath())
+	switch {
+	case vbox && ephemeral:
+		hint = apiv1.NewDiskHintFromString(vboxEphemeralHint)
+	case vbox:
+		var err error
+		if hint, err = vm.attachVBoxDisk(disk); err != nil {
+			return apiv1.DiskHint{}, err
+		}
+	}
 
 	rec := diskAttachmentRecord{
 		ID:        disk.ID().AsString(),
@@ -248,6 +258,11 @@ func (vm VMImpl) DetachDisk(disk bdisk.Disk) error {
 				return err
 			}
 			break
+		}
+	}
+	if vm.domBuilder.DiskImageFormat() == "vmdk" {
+		if err := vm.detachVBoxDisk(disk); err != nil {
+			return bosherr.WrapErrorf(err, "Detaching persistent disk '%s'", disk.ID().AsString())
 		}
 	}
 	if rec.Target != "" {

@@ -55,7 +55,7 @@ func (d DiskImpl) recordFormat(format string) error {
 // make it look like qcow2 (with a backing file of its choosing).
 func (d DiskImpl) Format() (string, error) {
 	if b, err := d.runner.Get(d.formatPath()); err == nil {
-		if format := strings.TrimSpace(string(b)); format == "qcow2" || format == "raw" {
+		if format := strings.TrimSpace(string(b)); format == "qcow2" || format == "raw" || format == "vmdk" {
 			return format, nil
 		}
 	}

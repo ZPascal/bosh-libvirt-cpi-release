@@ -1,0 +1,69 @@
+package stemcell_test
+
+import (
+	"strings"
+
+	. "github.com/onsi/ginkgo"
+	. "github.com/onsi/gomega"
+
+	apiv1 "github.com/cloudfoundry/bosh-cpi-go/apiv1"
+	boshlog "github.com/cloudfoundry/bosh-utils/logger"
+	boshsys "github.com/cloudfoundry/bosh-utils/system"
+
+	driverfakes "bosh-libvirt-cpi/driver/fakes"
+	"bosh-libvirt-cpi/stemcell"
+)
+
+type fixedUUID struct{}
+
+func (fixedUUID) Generate() (string, error) { return "1", nil }
+
+var _ = Describe("stemcell.Factory with VirtualBox", func() {
+	var (
+		commands []string
+		found    string
+		factory  stemcell.Factory
+	)
+
+	BeforeEach(func() {
+		commands, found = nil, "/store/stemcells/sc-1/unpacked/image-disk1.vmdk\n"
+		logger := boshlog.NewLogger(boshlog.LevelNone)
+		runner := &driverfakes.FakeRunner{ExecuteFunc: func(path string, args ...string) (string, int, error) {
+			commands = append(commands, path+" "+strings.Join(args, " "))
+			if path == "find" {
+				return found, 0, nil
+			}
+			return "", 0, nil
+		}}
+		factory = stemcell.NewFactory(
+			stemcell.FactoryOpts{DirPath: "/store/stemcells"},
+			&driverfakes.FakeDriver{}, &driverfakes.FakeDomainBuilder{DiskImageFormatResult: "vmdk"},
+			runner, boshsys.NewOsFileSystem(logger), fixedUUID{}, nil, logger)
+	})
+
+	It("unpacks the vSphere image and converts its disk", func() {
+		s, err := factory.ImportFromPath("/tmp/image")
+		Expect(err).ToNot(HaveOccurred())
+		Expect(s.ID()).To(Equal(apiv1.NewStemcellCID("sc-1")))
+		Expect(commands).To(ContainElement("tar -xzf /store/stemcells/sc-1/image.tgz -C /store/stemcells/sc-1/unpacked"))
+		Expect(commands).To(ContainElement("VBoxManage clonemedium disk /store/stemcells/sc-1/unpacked/image-disk1.vmdk /store/stemcells/sc-1/image.vmdk --format VMDK"))
+		Expect(commands).To(ContainElement("VBoxManage closemedium disk /store/stemcells/sc-1/unpacked/image-disk1.vmdk"))
+		Expect(commands).To(ContainElement("rm -rf /store/stemcells/sc-1/unpacked"))
+	})
+
+	It("fails when the image holds no disk", func() {
+		found = ""
+		_, err := factory.ImportFromPath("/tmp/image")
+		Expect(err).To(MatchError(ContainSubstring("no .vmdk")))
+	})
+
+	It("unregisters the disk before deleting the stemcell", func() {
+		s, err := factory.Find(apiv1.NewStemcellCID("sc-1"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(s.Delete()).To(Succeed())
+		Expect(commands).To(Equal([]string{
+			"VBoxManage closemedium disk /store/stemcells/sc-1/image.vmdk",
+			"rm -rf /store/stemcells/sc-1",
+		}))
+	})
+})

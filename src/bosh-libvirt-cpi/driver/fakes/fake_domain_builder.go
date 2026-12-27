@@ -6,6 +6,7 @@ type FakeDomainBuilder struct {
 	BuildDomainXML   string
 	BuildDomainErr   error
 	BuildDomainDisks driver.DomainDiskPaths // disks of the last BuildDomain call
+	BuildDomainProps driver.VMDomainProps   // props of the last BuildDomain call
 
 	BuildStemcellDomainXML string
 	BuildStemcellDomainErr error
@@ -20,7 +21,7 @@ type FakeDomainBuilder struct {
 var _ driver.DomainBuilder = &FakeDomainBuilder{}
 
 func (b *FakeDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, disks driver.DomainDiskPaths) (string, error) {
-	b.BuildDomainDisks = disks
+	b.BuildDomainDisks, b.BuildDomainProps = disks, props
 	return b.BuildDomainXML, b.BuildDomainErr
 }
 

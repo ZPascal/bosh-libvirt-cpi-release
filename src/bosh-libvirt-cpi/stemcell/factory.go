@@ -238,6 +238,9 @@ func (f Factory) upload(imagePath, stemcellPath string) error {
 		if err := f.extractRootfsTar(remoteTar, dstImage); err != nil {
 			return err
 		}
+	case "vmdk":
+		// VBoxManage creates the disk itself; there is nothing to chmod.
+		return f.importVSphereImage(imagePath, dstImage)
 	default:
 		if err := f.fs.CopyFile(imagePath, dstImage); err != nil {
 			return bosherr.WrapErrorf(err, "Uploading stemcell image")
@@ -257,6 +260,45 @@ func (f Factory) upload(imagePath, stemcellPath string) error {
 				return bosherr.WrapErrorf(err, "Setting stemcell image permissions")
 			}
 		}
+	}
+
+	return nil
+}
+
+// importVSphereImage converts the disk in a vSphere stemcell image, a gzipped
+// tar of an OVF and a stream-optimized VMDK, into one VirtualBox can boot.
+func (f Factory) importVSphereImage(imagePath, dstImage string) error {
+	tarball := dstImage[:len(dstImage)-len(filepath.Ext(dstImage))] + ".tgz"
+	unpacked := filepath.Join(filepath.Dir(dstImage), "unpacked")
+
+	if _, _, err := f.runner.Execute("mkdir", "-p", unpacked); err != nil {
+		return bosherr.WrapError(err, "Creating stemcell unpack dir")
+	}
+	defer func() {
+		_, _, _ = f.runner.Execute("rm", "-rf", unpacked)
+		_, _, _ = f.runner.Execute("rm", "-f", tarball)
+	}()
+
+	if err := f.runner.Upload(imagePath, tarball); err != nil {
+		return bosherr.WrapError(err, "Uploading stemcell image")
+	}
+	if out, _, err := f.runner.Execute("tar", "-xzf", tarball, "-C", unpacked); err != nil {
+		return bosherr.WrapErrorf(err, "Extracting stemcell image: %s", out)
+	}
+
+	out, _, err := f.runner.Execute("find", unpacked, "-type", "f", "-name", "*.vmdk")
+	if err != nil {
+		return bosherr.WrapError(err, "Looking for the stemcell disk")
+	}
+	source, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	if source == "" {
+		return bosherr.Error("Stemcell image holds no .vmdk disk; a vSphere stemcell is required")
+	}
+
+	out, _, err = f.runner.Execute("VBoxManage", "clonemedium", "disk", source, dstImage, "--format", "VMDK")
+	_, _, _ = f.runner.Execute("VBoxManage", "closemedium", "disk", source)
+	if err != nil {
+		return bosherr.WrapErrorf(err, "Converting stemcell disk: %s", out)
 	}
 
 	return nil
