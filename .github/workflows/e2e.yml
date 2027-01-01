@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       backend:
-        description: 'Virtualization backend: qemu or lxc'
+        description: 'Virtualization backend: qemu, lxc or vbox'
         required: true
         type: string
       bosh_cli_version:
@@ -12,11 +12,16 @@ on:
         required: false
         type: string
         default: v7.10.8
+      runs_on:
+        description: 'Runner label. VirtualBox needs a self-hosted runner.'
+        required: false
+        type: string
+        default: ubuntu-latest
 
 jobs:
   e2e:
     name: E2E Tests (${{ inputs.backend }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runs_on }}
     timeout-minutes: 240
 
     steps:
@@ -70,11 +75,11 @@ jobs:
             exit 1
           }
 
-    - name: Upload stemcell and release (LXC)
-      if: inputs.backend == 'lxc'
+    - name: Upload stemcell and release (LXC, VirtualBox)
+      if: inputs.backend != 'qemu'
       shell: bash
       run: |
-        timeout 120 bosh -e "${BOSH_ENV_ALIAS}" update-cloud-config manifests/cloud-config-lxc.yml \
+        timeout 120 bosh -e "${BOSH_ENV_ALIAS}" update-cloud-config manifests/cloud-config-${{ inputs.backend }}.yml \
           --client admin --client-secret admin-password \
           -n
         timeout 600 bosh -e "${BOSH_ENV_ALIAS}" upload-stemcell /tmp/bosh-stemcell.tgz \
@@ -98,6 +103,12 @@ jobs:
           https://bosh.io/d/github.com/cloudfoundry/bosh?v=283.1.3 \
           --sha1 91a350d377e9185fbc950a1168073eb1e3207eae \
           --client admin --client-secret admin-password
+        if [ "${{ inputs.backend }}" = "vbox" ]; then
+          timeout 300 bosh -e "${BOSH_ENV_ALIAS}" upload-release \
+            "https://bosh.io/d/github.com/cloudfoundry/bpm-release?v=1.4.9" \
+            --sha1 e4d3a64d299a319f31b4d012fea2585134866bc8 \
+            --client admin --client-secret admin-password
+        fi
 
     - name: Deploy smoke test
       shell: bash
@@ -118,13 +129,18 @@ jobs:
           SB_WATCH_PID=$!
         fi
         DEPLOY_RC=0
-        # QEMU hot-plugs persistent disks; LXC doesn't support them yet.
-        DISK_OPS=()
-        if [ "${{ inputs.backend }}" = "qemu" ]; then
-          DISK_OPS=(-o manifests/ops/test-deployment-persistent-disk.yml)
+        # LXC doesn't support persistent disks yet.
+        EXTRA_ARGS=()
+        if [ "${{ inputs.backend }}" != "lxc" ]; then
+          EXTRA_ARGS+=(-o manifests/ops/test-deployment-persistent-disk.yml)
+        fi
+        if [ "${{ inputs.backend }}" = "vbox" ]; then
+          EXTRA_ARGS+=(-o manifests/ops/test-deployment-vbox.yml
+            -v director_password=admin-password
+            --var-file director_ca=/tmp/director-ca.crt)
         fi
         timeout 3600 bosh -e "${BOSH_ENV_ALIAS}" -d "${DEPLOYMENT_NAME}" deploy manifests/test-deployment.yml \
-          "${DISK_OPS[@]}" \
+          "${EXTRA_ARGS[@]}" \
           --client admin --client-secret admin-password \
           --vars-store /tmp/bosh-deploy-vars.yml \
           -v deployment_name="${DEPLOYMENT_NAME}" \
@@ -148,8 +164,8 @@ jobs:
     - name: Verify smoke test deployment
       shell: bash
       run: |
-        echo "=== Checking NATS port 4222 on 192.168.122.20 ==="
-        timeout 240 bash -c 'until nc -z 192.168.122.20 4222; do echo "waiting for nats..."; sleep 5; done' || {
+        echo "=== Checking NATS port 4222 on ${DEPLOYMENT_IP} ==="
+        timeout 240 bash -c 'until nc -z "${DEPLOYMENT_IP}" 4222; do echo "waiting for nats..."; sleep 5; done' || {
           bash .github/scripts/e2e-debug-${{ inputs.backend }}.sh verify || true
           exit 1
         }
@@ -214,6 +230,24 @@ jobs:
           -v internal_ip="${DIRECTOR_IP}" \
           -v stemcell_url=file:///tmp/bosh-stemcell.tgz \
           -v libvirt_host=192.168.122.1 \
+          -v libvirt_username=root \
+          --var-file libvirt_private_key=/tmp/bosh-libvirt-ssh-key \
+          -v "libvirt_host_key=${LIBVIRT_HOST_KEY}" || true
+
+    - name: Clean up Director (VirtualBox)
+      if: always() && inputs.backend == 'vbox'
+      run: |
+        sudo bosh delete-env manifests/vbox-cpi.yml \
+          -o manifests/local-release.yml \
+          -o manifests/ops/vbox-mac.yml \
+          -o manifests/ops/vbox-director-ssh.yml \
+          --state /tmp/bosh-state.json \
+          --vars-store /tmp/bosh-vars.yml \
+          -v director_name="${DIRECTOR_NAME}" \
+          -v internal_ip="${DIRECTOR_IP}" \
+          -v store_dir=/tmp/bosh_libvirt_cpi \
+          -v stemcell_url=file:///tmp/bosh-stemcell.tgz \
+          -v libvirt_host="${LIBVIRT_HOST_IP}" \
           -v libvirt_username=root \
           --var-file libvirt_private_key=/tmp/bosh-libvirt-ssh-key \
           -v "libvirt_host_key=${LIBVIRT_HOST_KEY}" || true

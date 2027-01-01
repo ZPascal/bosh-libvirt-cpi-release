@@ -1,0 +1,6 @@
+---
+# For SSH as root to a host that runs only the system libvirtd, as with Ubuntu's
+# packages. The default vbox:///session expects the user's virtvboxd socket.
+- type: replace
+  path: /instance_groups/name=bosh/properties/backend_uri
+  value: vbox:///system

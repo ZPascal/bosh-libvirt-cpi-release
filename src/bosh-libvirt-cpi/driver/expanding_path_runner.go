@@ -59,6 +59,12 @@ func (r *ExpandingPathRunner) Get(path string) ([]byte, error) {
 	return r.other.Get(path)
 }
 
+// ExpandPath returns path with a leading ~ replaced by the runner's home
+// directory, for paths libvirt reads itself, such as those in domain XML.
+func (r *ExpandingPathRunner) ExpandPath(path string) (string, error) {
+	return r.expandPath(path)
+}
+
 func (r *ExpandingPathRunner) expandPaths(args []string) ([]string, error) {
 	var expandedArgs []string
 	var err error
