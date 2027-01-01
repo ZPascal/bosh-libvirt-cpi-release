@@ -100,7 +100,7 @@ To run a BOSH Director with this CPI on your own machine, follow [docs/INSTALL.m
 
 ## Set up a BOSH Director in GitHub Actions
 
-The composite action `setup-bosh-director` installs libvirt (QEMU or LXC) and bootstraps a BOSH Director backed by this CPI on the runner. It runs as steps inside your job, so your own steps can talk to the Director afterwards:
+The composite action `setup-bosh-director` installs libvirt (QEMU, LXC or VirtualBox) and bootstraps a BOSH Director backed by this CPI on the runner. It runs as steps inside your job, so your own steps can talk to the Director afterwards:
 
 ```yaml
 steps:
@@ -110,7 +110,7 @@ steps:
       ref: v1.2.3                  # use a tag that contains the action
   - uses: ./.github/actions/setup-bosh-director
     with:
-      backend: qemu                # or lxc
+      backend: qemu                # or lxc, vbox
       cpi_binary_version: v1.2.3   # use the release binary; empty = compile from source
   - run: bosh -e "$BOSH_ENV_ALIAS" deployments --client admin --client-secret admin-password
 ```

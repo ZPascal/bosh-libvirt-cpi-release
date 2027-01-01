@@ -105,6 +105,40 @@ sudo usermod -aG kvm $USER
 - Advanced CPU and memory management
 - qcow2 disk format with compression and snapshots
 
+### VirtualBox (Development)
+
+**Versions.** libvirt's vbox driver only works with the VirtualBox versions it
+was built for (`src/vbox/vbox_common.h`):
+
+| libvirt | VirtualBox |
+|---|---|
+| 8.0, 9.0 | 5.2, 6.0, 6.1 |
+| 9.1 to 11.x | 6.1, 7.0 |
+| 12.0 and later | 7.0 |
+
+No libvirt release works with VirtualBox 7.1 or later. Any other mismatch shows
+up as `unable to initialize VirtualBox driver API` when connecting.
+
+Ubuntu 24.04 ships a matching pair in its archive
+([`libvirt-daemon-driver-vbox`](https://packages.ubuntu.com/noble-updates/libvirt-daemon-driver-vbox)
+10.0.0 and `virtualbox` 7.0.16; check with `apt-cache policy virtualbox`).
+Ubuntu 26.04 ships VirtualBox 7.2, which doesn't work.
+
+**Prerequisites** on the libvirt host:
+
+```bash
+sudo apt-get install virtualbox libvirt-daemon-system libvirt-daemon-driver-vbox qemu-utils
+
+# The VMs' network, with the host at 192.168.56.1
+VBoxManage hostonlyif create   # creates vboxnet0
+VBoxManage hostonlyif ipconfig vboxnet0 --ip 192.168.56.1 --netmask 255.255.255.0
+
+virsh -c vbox:///session list --all   # must print a table, not an error
+```
+
+Use vSphere stemcells. [`manifests/vbox-cpi.yml`](../manifests/vbox-cpi.yml)
+explains how to deploy a Director.
+
 ### LXC (Containers)
 
 **Prerequisites:**
