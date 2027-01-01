@@ -6,6 +6,8 @@ var (
 	DiskTargetFromXML = diskTargetFromXML
 	DomainHasTarget   = domainHasTarget
 	DomainDiskTargets = domainDiskTargets
+	RemoveDomain      = removeDomain
+	NormalizeLookup   = normalizeLookupErr
 )
 
 // FreePCIeRootPorts exposes freePCIeRootPorts to the external test package.

@@ -1,0 +1,28 @@
+#!/bin/bash
+# Downloads the Go toolchain the release ships. Run it once per clone, before
+# `bosh create-release` or `bosh create-env`.
+#
+# To update Go (not older than the `go` line in go.mod): change version and
+# sha256 below, packages/golang-1-linux/spec and config/blobs.yml.
+set -euo pipefail
+
+version=1.27.0
+sha256=675c26c449cbb18fc24b74650de1eabbae6e16f64326fd85a283fb3b58280685
+file=go${version}.linux-amd64.tar.gz
+
+blob="$(cd "$(dirname "$0")/.." && pwd)/blobs/golang/$file"
+
+if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+check() { echo "$sha256  $1" | "${sum[@]}" -c - >/dev/null 2>&1; }
+
+if [ -f "$blob" ] && check "$blob"; then
+  echo "$file already present"
+  exit 0
+fi
+
+mkdir -p "$(dirname "$blob")"
+trap 'rm -f "$blob.part"' EXIT
+curl -fsSL --retry 3 "https://dl.google.com/go/$file" -o "$blob.part"
+check "$blob.part" || { echo "checksum mismatch for $file" >&2; exit 1; }
+mv "$blob.part" "$blob"
+echo "fetched $file"

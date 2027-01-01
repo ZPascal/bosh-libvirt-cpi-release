@@ -98,6 +98,11 @@ func (s StemcellImpl) Delete() error {
 		return bosherr.WrapErrorf(err, "Destroying stemcell domain '%s'", s.cid.AsString())
 	}
 
+	if s.domBuilder.DiskImageFormat() == "vmdk" {
+		// Fails harmlessly if the disk was never created.
+		_, _, _ = s.runner.Execute("VBoxManage", "closemedium", "disk", s.ImagePath())
+	}
+
 	_, _, err = s.runner.Execute("rm", "-rf", s.path)
 	if err != nil {
 		return bosherr.WrapErrorf(err, "Deleting stemcell '%s'", s.path)

@@ -21,6 +21,8 @@ type Factory struct {
 	runner driver.Runner
 
 	logger boshlog.Logger
+
+	vmdk bool
 }
 
 // NewFactory returns a Factory storing disks under dirPath.
@@ -42,6 +44,12 @@ func NewFactory(
 	}
 }
 
+// WithVMDK returns a Factory creating VMDK images, for VirtualBox.
+func (f Factory) WithVMDK() Factory {
+	f.vmdk = true
+	return f
+}
+
 func (f Factory) Create(size int) (Disk, error) {
 	id, err := f.uuidGen.Generate()
 	if err != nil {
@@ -54,6 +62,10 @@ func (f Factory) Create(size int) (Disk, error) {
 
 	if _, _, err := f.runner.Execute("mkdir", "-p", disk.Path()); err != nil {
 		return nil, bosherr.WrapError(err, "Creating disk parent")
+	}
+
+	if f.vmdk {
+		return disk, f.createVMDK(disk, size)
 	}
 
 	sizeStr := strconv.Itoa(size) + "M"
@@ -85,6 +97,23 @@ func (f Factory) Create(size int) (Disk, error) {
 	}
 
 	return disk, nil
+}
+
+func (f Factory) createVMDK(disk DiskImpl, size int) error {
+	out, _, err := f.runner.Execute("VBoxManage", "createmedium", "disk",
+		"--filename", disk.ImagePath(), "--size", strconv.Itoa(size), "--format", "VMDK")
+	if err != nil {
+		return bosherr.WrapErrorf(err, "Creating disk image: %s", out)
+	}
+	// Unregister it; attaching registers it again.
+	if out, _, err := f.runner.Execute("VBoxManage", "closemedium", "disk", disk.ImagePath()); err != nil {
+		return bosherr.WrapErrorf(err, "Releasing new disk image: %s", out)
+	}
+
+	if err := disk.recordFormat("vmdk"); err != nil {
+		return bosherr.WrapError(err, "Recording disk image format")
+	}
+	return nil
 }
 
 func (f Factory) Find(cid apiv1.DiskCID) (Disk, error) {

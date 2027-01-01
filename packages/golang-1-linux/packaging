@@ -1,22 +1,24 @@
 #!/bin/bash
-# CI: emit compile.env and runtime.env pointing at the system Go.
-# No files to copy - the bosh packaging step just writes the env scripts.
+# Installs the Go toolchain shipped with the release (see bin/fetch-blobs).
 set -e -x
 
-PACKAGE_NAME="$(basename ${BOSH_INSTALL_TARGET})"
+if [ "$(uname -m)" != "x86_64" ]; then
+  echo "golang-1-linux only ships an amd64 toolchain" >&2
+  exit 1
+fi
+
+tar -C "${BOSH_INSTALL_TARGET}" -xzf golang/go*.linux-amd64.tar.gz
 mkdir -p "${BOSH_INSTALL_TARGET}/bosh"
 
+# GOROOT is resolved when these are sourced: the packages directory may differ.
+goroot='$(readlink -nf "${BOSH_PACKAGES_DIR:-/var/vcap/packages}/golang-1-linux")/go'
+
 cat > "${BOSH_INSTALL_TARGET}/bosh/compile.env" <<EOF
-export GOROOT=/usr/local/go
-export GOPATH=\$PWD
+export GOROOT="$goroot"
+export GOPATH="\$PWD"
 export GOCACHE=/tmp/go-cache
 export GOTOOLCHAIN=local
-export PATH=\$GOROOT/bin:\$GOPATH/bin:\$PATH
-EOF
-
-cat > "${BOSH_INSTALL_TARGET}/bosh/runtime.env" <<EOF
-export GOROOT=/usr/local/go
-export GOCACHE=/tmp/go-cache
-export GOPATH="\$PWD"
 export PATH="\$GOROOT/bin:\$GOPATH/bin:\$PATH"
 EOF
+
+cp "${BOSH_INSTALL_TARGET}/bosh/compile.env" "${BOSH_INSTALL_TARGET}/bosh/runtime.env"

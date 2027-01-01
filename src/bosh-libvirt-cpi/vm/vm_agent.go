@@ -43,12 +43,21 @@ func (vm VMImpl) reconfigureAgent(agentEnvFunc func(apiv1.AgentEnv)) error {
 		return err
 	}
 
-	isoBytes, err := ISO9660{FileName: "ENV", Contents: newContents}.Bytes()
+	return vm.writeSettingsISO(newContents)
+}
+
+// writeSettingsISO writes the agent env to the VM's settings ISO.
+func (vm VMImpl) writeSettingsISO(env []byte) error {
+	if vm.completeSettings != nil {
+		env = vm.completeSettings(env)
+	}
+
+	isoBytes, err := ISO9660{FileName: "ENV", Contents: env}.Bytes()
 	if err != nil {
 		return bosherr.WrapError(err, "Marshaling agent env to ISO")
 	}
 
-	err = vm.store.Put("env.iso", isoBytes)
+	err = vm.store.Put(settingsISOName, isoBytes)
 	if err != nil {
 		return bosherr.WrapError(err, "Updating agent env")
 	}

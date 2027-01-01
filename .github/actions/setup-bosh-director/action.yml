@@ -90,10 +90,10 @@ runs:
       go-version-file: src/bosh-libvirt-cpi/go.mod
       cache-dependency-path: src/bosh-libvirt-cpi/go.sum
 
-  - name: E2E host setup (disk, swap, golang packaging)
+  - name: E2E host setup (disk, swap, release blobs)
     uses: ./.github/actions/e2e-host-setup
     with:
-      patch_golang: ${{ steps.cpi_binary.outputs.used != 'true' }}
+      fetch_blobs: ${{ steps.cpi_binary.outputs.used != 'true' }}
 
   - name: Export backend-specific environment
     shell: bash

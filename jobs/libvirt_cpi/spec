@@ -15,6 +15,13 @@ properties:
       Examples: "qemu:///system" (QEMU/KVM), "lxc:///" (LXC)
     default: "qemu:///system"
 
+  network:
+    description: >
+      Network that VM interfaces connect to. For QEMU and LXC this is a libvirt
+      network name. For VirtualBox it is a host-only adapter name, e.g. "vboxnet0".
+      Defaults to "default" if empty.
+    default: ""
+
   host:
     description: >
       Hostname or IP of the machine running libvirtd.

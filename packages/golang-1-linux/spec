@@ -1,4 +1,5 @@
 ---
 name: golang-1-linux
 
-files: []
+files:
+- golang/go1.27.0.linux-amd64.tar.gz

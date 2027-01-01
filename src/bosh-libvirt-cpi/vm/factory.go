@@ -202,6 +202,26 @@ func (f Factory) Create(
 	cid := apiv1.NewVMCID(vmID)
 
 	vm := f.newVM(cid)
+	vbox := f.domBuilder.DiskImageFormat() == "vmdk"
+
+	// The agent matches the network to the interface by MAC, so pick one before
+	// writing the settings.
+	vboxMAC := vmProps.MAC
+	if vbox {
+		if vboxMAC == "" {
+			b := make([]byte, 3)
+			if _, err := rand.Read(b); err != nil {
+				return nil, bosherr.WrapError(err, "Generating MAC address")
+			}
+			vboxMAC = fmt.Sprintf("08:00:27:%02x:%02x:%02x", b[0], b[1], b[2])
+		}
+		// The domain has a single interface.
+		if len(networks) == 1 {
+			for _, net := range networks {
+				net.SetMAC(vboxMAC)
+			}
+		}
+	}
 
 	// Create ephemeral disk before defining the domain so we can reference it.
 	ephemeralDisk, err := f.diskFactory.Create(vmProps.EphemeralDisk)
@@ -209,11 +229,14 @@ func (f Factory) Create(
 		return nil, bosherr.WrapError(err, "Creating ephemeral disk")
 	}
 
-	// From here on a failure removes the VM and then its ephemeral disk. A
-	// domain that couldn't be removed may still use the disk, so it stays.
+	// On failure remove the VM, then its ephemeral disk (which may not be recorded
+	// yet). If the domain can't be removed it may still use the disk, so keep it.
 	cleanUp := func() {
 		if !f.cleanUpPartialCreate(vm) {
 			return
+		}
+		if vbox {
+			_, _, _ = f.runner.Execute("VBoxManage", "closemedium", "disk", ephemeralDisk.ImagePath())
 		}
 		if err := ephemeralDisk.Delete(); err != nil {
 			f.logger.Error(f.logTag, "Failed to clean up the ephemeral disk of a partially created VM: %s", err)
@@ -233,6 +256,8 @@ func (f Factory) Create(
 		ephemeralHint = apiv1.NewDiskHintFromString("/dev/vdb")
 	case "dir":
 		ephemeralHint = apiv1.NewDiskHintFromString("")
+	case "vmdk":
+		ephemeralHint = apiv1.NewDiskHintFromString(vboxEphemeralHint)
 	}
 
 	// Build initial agent env, persist for later use by the agent.
@@ -271,6 +296,22 @@ func (f Factory) Create(
 	// backend's rootfs preparation lives in its own method; on failure Create
 	// cleans up the partially-created VM, just as the inline code used to.
 	switch f.domBuilder.DiskImageFormat() {
+	case "vmdk":
+		disks.RootDisk, err = f.cloneRootDisk(vmID, stemcell)
+		if err != nil {
+			cleanUp()
+			return nil, err
+		}
+		envBytes, err := initialAgentEnv.AsBytes()
+		if err != nil {
+			cleanUp()
+			return nil, bosherr.WrapError(err, "Marshalling agent env")
+		}
+		if err := vm.writeSettingsISO(envBytes); err != nil {
+			cleanUp()
+			return nil, err
+		}
+		disks.ConfigISO = vm.store.Path(settingsISOName)
 	case "dir":
 		disks, err = f.provisionLXCRootfs(vmID, stemcell, ephemeralDisk, initialAgentEnv, vmProps)
 		if err != nil {
@@ -299,7 +340,7 @@ func (f Factory) Create(
 	// Without a MAC the interface element is omitted and the container has no
 	// network connectivity, so the agent can never reach NATS.
 	// If cloud_properties does not specify a mac, generate one from crypto/rand.
-	vmMAC := vmProps.MAC
+	vmMAC := vboxMAC
 	if vmMAC == "" && f.domBuilder.DiskImageFormat() == "dir" {
 		b := make([]byte, 5)
 		if _, randErr := rand.Read(b); randErr == nil {
@@ -330,6 +371,18 @@ func (f Factory) Create(
 		return nil, bosherr.WrapError(err, "Defining domain")
 	}
 
+	// vSphere stemcells need EFI, which libvirt can't set on VirtualBox.
+	if vbox {
+		if out, _, err := f.runner.Execute("VBoxManage", "modifyvm", vmID, "--firmware", "efi"); err != nil {
+			cleanUp()
+			return nil, bosherr.WrapErrorf(err, "Setting EFI firmware: %s", out)
+		}
+		if err := vm.addVBoxDiskPorts(); err != nil {
+			cleanUp()
+			return nil, err
+		}
+	}
+
 	// Track ephemeral disk attachment for later DiskIDs accounting.
 	err = vm.AttachEphemeralDisk(ephemeralDisk, ephemeralHint)
 	if err != nil {
@@ -344,6 +397,24 @@ func (f Factory) Create(
 	}
 
 	return vm, nil
+}
+
+// cloneRootDisk gives the VM its own copy of the stemcell disk. VBoxManage has
+// to make it, because a plain copy keeps the same disk UUID.
+func (f Factory) cloneRootDisk(vmID string, stemcell bstem.Stemcell) (string, error) {
+	vmDir := filepath.Join(f.opts.DirPath, vmID)
+	rootDisk := filepath.Join(vmDir, vmdkRootDiskName)
+
+	if _, _, err := f.runner.Execute("mkdir", "-p", vmDir); err != nil {
+		return "", bosherr.WrapError(err, "Creating VM dir")
+	}
+
+	out, _, err := f.runner.Execute("VBoxManage", "clonemedium", "disk", stemcell.ImagePath(), rootDisk, "--format", "VMDK")
+	if err != nil {
+		return "", bosherr.WrapErrorf(err, "Cloning stemcell disk: %s", out)
+	}
+
+	return rootDisk, nil
 }
 
 // provisionLXCRootfs prepares the per-VM rootfs for the LXC (dir) backend:
@@ -970,7 +1041,12 @@ func (f Factory) cleanUpPartialCreate(vm VM) bool {
 
 func (f Factory) newVM(cid apiv1.VMCID) VMImpl {
 	store := NewStore(filepath.Join(f.opts.DirPath, cid.AsString()), f.runner)
-	return NewVMImpl(cid, store, f.stemcellAPIVersion, f.driver, f.domBuilder, f.logger)
+	vm := NewVMImpl(cid, store, f.stemcellAPIVersion, f.driver, f.domBuilder, f.logger)
+	if f.domBuilder.DiskImageFormat() == "vmdk" {
+		// The agent only sees the ISO, so it needs these in there.
+		vm.completeSettings = func(env []byte) []byte { return f.injectMbusCert(addBlobstoreToEnv(env)) }
+	}
+	return vm
 }
 
 // addBlobstoreToEnv injects a local blobstore config into the agent env JSON.

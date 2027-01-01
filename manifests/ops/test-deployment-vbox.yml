@@ -1,0 +1,37 @@
+# Runs the smoke test on VirtualBox with the ubuntu-jammy vSphere stemcell.
+# Upload the bosh and bpm releases first, then:
+#   bosh -d vbox-test deploy manifests/test-deployment.yml \
+#     -o manifests/ops/test-deployment-vbox.yml --vars-store deploy-vars.yml \
+#     -v deployment_name=vbox-test -v director_address=192.168.56.6 \
+#     -v director_password=admin-password --var-file director_ca=<director CA file>
+- type: replace
+  path: /stemcells/alias=default/os
+  value: ubuntu-jammy
+
+- type: replace
+  path: /instance_groups/name=nats/networks/name=default/static_ips
+  value: [192.168.56.20]
+
+- type: replace
+  path: /variables/name=nats_server_certificate/options/alternative_names
+  value: [192.168.56.20]
+
+# Real stemcells run real monit, so nats needs bpm and bosh_nats_sync a login.
+- type: replace
+  path: /releases/-
+  value:
+    name: bpm
+    version: latest
+
+- type: replace
+  path: /instance_groups/name=nats/jobs/-
+  value:
+    name: bpm
+    release: bpm
+
+- type: replace
+  path: /instance_groups/name=nats/jobs/name=nats/properties/nats/director_account?
+  value:
+    user: admin
+    password: ((director_password))
+    ca_cert: ((director_ca))

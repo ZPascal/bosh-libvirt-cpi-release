@@ -197,8 +197,9 @@ Different hypervisors support different disk formats:
 |------------|---------------|--------------|
 | QEMU/KVM | qcow2 | raw, qcow, vmdk |
 | LXC | Directory | - |
+| VirtualBox | VMDK | - |
 
-Disk images are created with `qemu-img` (qcow2). If `qemu-img` is missing on
+QEMU disk images are created with `qemu-img` (qcow2). If `qemu-img` is missing on
 the libvirt host, the CPI falls back to a raw image and attaches it as raw.
 
 ### Persistent Disks
@@ -208,6 +209,7 @@ the libvirt host, the CPI falls back to a raw image and attaches it as raw.
 | QEMU/KVM, direct kernel boot (`qemu:///system?kernel=1`) | Supported |
 | QEMU/KVM, disk boot (`qemu:///system`) | Not supported (use kernel boot) |
 | LXC | Not supported |
+| VirtualBox (`vbox:///session`) | Supported |
 
 On QEMU, `attach_disk` hot-plugs the disk image into the running VM as a
 virtio disk (`vdc`, `vdd`, …) with the first 20 characters of the disk CID as
@@ -225,6 +227,16 @@ and mounts it at `/var/vcap/store`.
   `/dev/vdX` path in the CPI's hint. After a guest reboot, a disk can come back
   under a different name if earlier targets were freed (e.g. after a disk
   migration); recreate the VM in that case.
+
+On VirtualBox, disks are VMDK images. Each VM gets a SATA controller with four
+ports, the only controller VirtualBox can hot-plug, and `attach_disk` and
+`detach_disk` drive it with `VBoxManage`. The agent finds a disk by the serial of
+its port (`BOSHSATA0`–`BOSHSATA3`). VMs created before SATA support have no
+ports; recreate them to attach a disk.
+
+`reboot_vm` presses the VM's power button, waits up to two minutes for the guest
+to power off and starts it again; a guest that stays on is reset. VirtualBox's
+own reboot is only a reset, which loses unwritten files.
 
 ## Performance Tuning
 

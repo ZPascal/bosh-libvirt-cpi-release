@@ -1,4 +1,6 @@
 .blobs
+blobs/
+final_blobs/
 .bundle
 .dev_builds
 .final_builds/jobs/**/*.tgz
@@ -22,4 +24,5 @@ src/bosh_libvirt_cpi/vendor/cache/
 manifests/bosh-state.json
 
 /pkg
-/bin
+/bin/*
+!/bin/fetch-blobs

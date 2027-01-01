@@ -22,6 +22,7 @@ type FakeRunner struct {
 	// If nil, Get returns whatever was last Put to the same path.
 	GetResult []byte
 	GetErr    error
+	GetFunc   func(path string) ([]byte, error) // overrides the above when set
 }
 
 var _ driver.Runner = &FakeRunner{}
@@ -49,6 +50,9 @@ func (r *FakeRunner) Put(path string, contents []byte) error {
 }
 
 func (r *FakeRunner) Get(path string) ([]byte, error) {
+	if r.GetFunc != nil {
+		return r.GetFunc(path)
+	}
 	if r.GetResult != nil {
 		return r.GetResult, r.GetErr
 	}
