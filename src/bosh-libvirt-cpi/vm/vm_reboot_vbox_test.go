@@ -15,13 +15,14 @@ import (
 	"bosh-libvirt-cpi/vm"
 )
 
-// powerDriver models a domain the power button may or may not switch off.
+// powerDriver fakes a domain with a power button.
 type powerDriver struct {
 	*driverfakes.FakeDriver
 
 	state         libvirt.DomainState
 	ignoresButton bool
 	shutdownErr   error
+	offState      libvirt.DomainState
 	startFailures int
 	calls         []string
 }
@@ -33,7 +34,7 @@ func (d *powerDriver) LookupDomain(string) (driver.Domain, error) {
 func (d *powerDriver) ShutdownDomain(string) error {
 	d.calls = append(d.calls, "shutdown")
 	if d.shutdownErr == nil && !d.ignoresButton {
-		d.state = libvirt.DOMAIN_SHUTOFF
+		d.state = d.offState
 	}
 	return d.shutdownErr
 }
@@ -59,7 +60,7 @@ var _ = Describe("Rebooting a VirtualBox VM", func() {
 	)
 
 	BeforeEach(func() {
-		drv = &powerDriver{FakeDriver: &driverfakes.FakeDriver{}, state: libvirt.DOMAIN_RUNNING}
+		drv = &powerDriver{FakeDriver: &driverfakes.FakeDriver{}, state: libvirt.DOMAIN_RUNNING, offState: libvirt.DOMAIN_SHUTOFF}
 		restore = vm.SetVBoxRebootTiming(20*time.Millisecond, time.Millisecond)
 	})
 
@@ -73,6 +74,12 @@ var _ = Describe("Rebooting a VirtualBox VM", func() {
 	}
 
 	It("shuts the guest down cleanly and starts it again", func() {
+		Expect(reboot("vmdk")).To(Succeed())
+		Expect(drv.calls).To(Equal([]string{"shutdown", "start"}))
+	})
+
+	It("starts a VM that aborted while shutting down", func() {
+		drv.offState = libvirt.DOMAIN_CRASHED
 		Expect(reboot("vmdk")).To(Succeed())
 		Expect(drv.calls).To(Equal([]string{"shutdown", "start"}))
 	})

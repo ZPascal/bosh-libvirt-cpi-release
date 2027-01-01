@@ -30,8 +30,8 @@ func (b VBoxDomainBuilder) BuildDomain(id string, props driver.VMDomainProps, di
       <readonly/>
     </disk>`, xmlEscape(disks.ConfigISO))
 	}
-	// The agent of a vSphere stemcell finds its disks by SCSI target: 0 is the
-	// system disk, 1 the ephemeral disk.
+	// The vSphere agent expects the system disk on SCSI target 0 and the
+	// ephemeral disk on 1.
 	xml := fmt.Sprintf(`<domain type='vbox'>
   <name>%s</name>
   <memory unit='KiB'>%d</memory>

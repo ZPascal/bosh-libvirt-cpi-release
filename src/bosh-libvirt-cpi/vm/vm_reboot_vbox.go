@@ -8,18 +8,16 @@ import (
 )
 
 var (
-	// vboxShutdownTimeout is how long a guest gets to power off before it is reset.
+	// How long a guest gets to power off before it is reset.
 	vboxShutdownTimeout = 2 * time.Minute
 	vboxPollInterval    = time.Second
 )
 
-// vboxStartAttempts covers the moment VirtualBox keeps a machine locked after
-// it powered off.
+// VirtualBox keeps a machine locked for a moment after it powers off.
 const vboxStartAttempts = 20
 
 // rebootVBox shuts the guest down and starts it again. VirtualBox's own reboot
-// is a hard reset, which loses what the guest has not written to disk yet: an
-// agent that finds its settings files empty does not come back.
+// is a hard reset, which loses unwritten files and can leave the agent broken.
 func (vm VMImpl) rebootVBox() error {
 	vmID := vm.cid.AsString()
 	state, err := vm.domainState()
@@ -46,7 +44,7 @@ func (vm VMImpl) rebootVBox() error {
 		if err != nil {
 			return err
 		}
-		if state == libvirt.DOMAIN_SHUTOFF {
+		if state == libvirt.DOMAIN_SHUTOFF || state == libvirt.DOMAIN_CRASHED {
 			return vm.startVBox()
 		}
 	}

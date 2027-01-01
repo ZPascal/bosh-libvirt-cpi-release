@@ -28,8 +28,7 @@ func RenderLXCInitForTest(name string) string {
 	}{"10.0.0.2/24", "10.0.0.1", "10.0.0.2", ""}))
 }
 
-// SetVBoxRebootTiming shortens the waits of a VirtualBox reboot and returns a
-// function restoring them.
+// SetVBoxRebootTiming changes the reboot waits and returns a function restoring them.
 func SetVBoxRebootTiming(timeout, interval time.Duration) func() {
 	oldTimeout, oldInterval := vboxShutdownTimeout, vboxPollInterval
 	vboxShutdownTimeout, vboxPollInterval = timeout, interval

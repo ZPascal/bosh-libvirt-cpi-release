@@ -94,10 +94,8 @@ func (c *LibvirtConnImpl) Close() (int, error) {
 	return c.conn.Close()
 }
 
-// normalizeLookupErr turns a lookup failure that has no reported cause into
-// ERR_NO_DOMAIN, provided names shows the domain is absent. The VirtualBox
-// driver fails lookups of missing domains this way, which would otherwise make
-// deleting an already deleted VM fail.
+// normalizeLookupErr returns ERR_NO_DOMAIN for the unexplained error VirtualBox
+// gives for a missing domain, once names confirms it is missing.
 func normalizeLookupErr(id string, err error, names func() ([]string, error)) error {
 	var lverr libvirt.Error
 	if !errors.As(err, &lverr) || lverr.Code != libvirt.ERR_INTERNAL_ERROR || lverr.Domain != libvirt.FROM_NONE {

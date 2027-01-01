@@ -22,7 +22,7 @@ type VMImpl struct {
 	domBuilder driver.DomainBuilder
 	logger     boshlog.Logger
 
-	// completeSettings, if set, extends the agent env written to the settings ISO.
+	// completeSettings, if set, adds to the env written to the settings ISO.
 	completeSettings func([]byte) []byte
 }
 
@@ -82,12 +82,9 @@ func (vm VMImpl) ConfigureNICs(networks apiv1.Networks) error {
 }
 
 const (
-	// vmdkRootDiskName is the file name of a VirtualBox VM's clone of the stemcell disk.
-	vmdkRootDiskName = "root.vmdk"
-	// settingsISOName is the file name of the ISO holding the agent env.
-	settingsISOName = "env.iso"
-	// vboxEphemeralHint is the SCSI target of the ephemeral disk in a VirtualBox VM.
-	vboxEphemeralHint = "1"
+	vmdkRootDiskName  = "root.vmdk"
+	settingsISOName   = "env.iso"
+	vboxEphemeralHint = "1" // SCSI target of the ephemeral disk
 )
 
 func (vm VMImpl) Delete() error {
@@ -107,8 +104,7 @@ func (vm VMImpl) Delete() error {
 	}
 
 	if vm.domBuilder.DiskImageFormat() == "vmdk" {
-		// VirtualBox keeps the clone and the ISO in its media registry after the
-		// domain is gone. This fails harmlessly if they were never made.
+		// VirtualBox still has these registered. Fails harmlessly if they don't exist.
 		vm.closeMedium("disk", vm.store.Path(vmdkRootDiskName))
 		vm.closeMedium("dvd", vm.store.Path(settingsISOName))
 	}
@@ -120,9 +116,8 @@ func (vm VMImpl) closeMedium(kind, path string) {
 	_, _, _ = vm.store.runner.Execute("VBoxManage", "closemedium", kind, path)
 }
 
-// releaseDisks removes the disks that live only as long as the VM. Persistent
-// disks are left to delete_disk, but VirtualBox has to forget them: it keeps
-// media in its registry after the domain that used them is gone.
+// releaseDisks deletes the VM's ephemeral disks. Persistent disks stay, but
+// VirtualBox has to forget them.
 func (vm VMImpl) releaseDisks() error {
 	vbox := vm.domBuilder.DiskImageFormat() == "vmdk"
 	records := diskAttachmentRecords{vm.store}
@@ -132,14 +127,20 @@ func (vm VMImpl) releaseDisks() error {
 	}
 
 	for _, id := range ids {
-		rec, err := records.Get(id)
+		raw, err := vm.store.Get(id.AsString() + diskAttachmentRecordsSuffix)
 		if err != nil {
-			return err
+			return bosherr.WrapError(err, "Getting disk attachment")
+		}
+		// A half-written record must not make the VM impossible to delete.
+		var rec diskAttachmentRecord
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			vm.logger.Warn("VMImpl", "Ignoring unreadable attachment record of disk '%s': %s", id.AsString(), err)
+			continue
 		}
 		if vbox {
 			vm.closeMedium("disk", rec.Path)
 		}
-		// A disk lives in a directory named after it; never remove anything else.
+		// Only ever remove a directory named after the disk.
 		dir := filepath.Dir(rec.Path)
 		if !rec.Ephemeral || filepath.Base(dir) != id.AsString() {
 			continue

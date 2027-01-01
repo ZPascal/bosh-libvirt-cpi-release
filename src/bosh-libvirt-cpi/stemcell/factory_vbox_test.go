@@ -23,7 +23,7 @@ var _ = Describe("stemcell.Factory with VirtualBox", func() {
 	var (
 		commands []string
 		found    string
-		dir      string // the stemcell store; the factory creates directories in it
+		dir      string
 		factory  stemcell.Factory
 	)
 
@@ -56,6 +56,22 @@ var _ = Describe("stemcell.Factory with VirtualBox", func() {
 		Expect(commands).To(ContainElement("VBoxManage clonemedium disk " + dir + "/sc-1/unpacked/image-disk1.vmdk " + dir + "/sc-1/image.vmdk --format VMDK"))
 		Expect(commands).To(ContainElement("VBoxManage closemedium disk " + dir + "/sc-1/unpacked/image-disk1.vmdk"))
 		Expect(commands).To(ContainElement("rm -rf " + dir + "/sc-1/unpacked"))
+	})
+
+	It("needs no store directory on the CPI's own machine", func() {
+		// A Director's CPI reaches the store over SSH.
+		Expect(os.WriteFile(dir+"/file", nil, 0600)).To(Succeed())
+		logger := boshlog.NewLogger(boshlog.LevelNone)
+		factory = stemcell.NewFactory(
+			stemcell.FactoryOpts{DirPath: dir + "/file/stemcells"},
+			&driverfakes.FakeDriver{}, &driverfakes.FakeDomainBuilder{DiskImageFormatResult: "vmdk"},
+			&driverfakes.FakeRunner{ExecuteFunc: func(path string, args ...string) (string, int, error) {
+				return "/disk.vmdk\n", 0, nil
+			}},
+			boshsys.NewOsFileSystem(logger), fixedUUID{}, nil, logger)
+
+		_, err := factory.ImportFromPath("/tmp/image", "")
+		Expect(err).ToNot(HaveOccurred())
 	})
 
 	It("fails when the image holds no disk", func() {

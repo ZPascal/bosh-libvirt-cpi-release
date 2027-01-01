@@ -12,7 +12,7 @@ import (
 )
 
 var _ = Describe("lookup errors", func() {
-	// What looking up a missing domain returns from the VirtualBox driver.
+	// VirtualBox's error for a missing domain.
 	unknown := libvirt.Error{Code: libvirt.ERR_INTERNAL_ERROR, Domain: libvirt.FROM_NONE, Message: "An error occurred, but the cause is unknown"}
 	listing := func(names ...string) func() ([]string, error) {
 		return func() ([]string, error) { return names, nil }

@@ -1,5 +1,9 @@
-# Moves the smoke test onto the VirtualBox host-only network, with the
-# ubuntu-jammy vSphere stemcell.
+# Runs the smoke test on VirtualBox with the ubuntu-jammy vSphere stemcell.
+# Upload the bosh and bpm releases first, then:
+#   bosh -d vbox-test deploy manifests/test-deployment.yml \
+#     -o manifests/ops/test-deployment-vbox.yml --vars-store deploy-vars.yml \
+#     -v deployment_name=vbox-test -v director_address=192.168.56.6 \
+#     -v director_password=admin-password --var-file director_ca=<director CA file>
 - type: replace
   path: /stemcells/alias=default/os
   value: ubuntu-jammy
@@ -12,8 +16,7 @@
   path: /variables/name=nats_server_certificate/options/alternative_names
   value: [192.168.56.20]
 
-# A real stemcell runs real monit, so the nats job needs bpm beside it, and
-# bosh_nats_sync needs a Director login. LXC and QEMU replace monit with a stub.
+# Real stemcells run real monit, so nats needs bpm and bosh_nats_sync a login.
 - type: replace
   path: /releases/-
   value:

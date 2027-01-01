@@ -157,9 +157,8 @@ const (
 	lockedAttempts   = 20
 )
 
-// removeDomain stops dom if necessary and undefines it. VirtualBox fails to
-// destroy a machine that is already off, and keeps one locked for a moment
-// after powering it off.
+// removeDomain stops and undefines dom. VirtualBox fails to destroy a machine
+// that is already off, and keeps it locked briefly after power-off.
 func removeDomain(dom removableDomain, retryDelay time.Duration) error {
 	if err := dom.Destroy(); err != nil {
 		if !errors.Is(err, libvirt.ERR_NO_DOMAIN) && !isNotRunning(err) {
@@ -176,7 +175,7 @@ func removeDomain(dom removableDomain, retryDelay time.Duration) error {
 	return err
 }
 
-// isLocked reports whether err is VirtualBox refusing to touch a locked machine.
+// isLocked reports whether VirtualBox refused because the machine is locked.
 func isLocked(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "while it is locked")
 }

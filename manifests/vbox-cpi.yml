@@ -1,17 +1,14 @@
 ---
-# BOSH Director on VirtualBox, on a single machine.
+# BOSH Director on a single VirtualBox machine.
 #
-# `bosh create-env` runs the CPI locally to create the Director VM. The
-# Director's own CPI runs inside that VM and reaches VirtualBox on this machine
-# over SSH, so the machine needs:
-#   - libvirt with the VirtualBox driver, with `virtvboxd -d` running
-#   - a host-only network (vboxnet0, 192.168.56.1) routed to the internet (NAT)
+# The Director's CPI reaches VirtualBox over SSH, so this machine needs:
+#   - libvirt with the VirtualBox driver, and `virtvboxd -d` running
+#   - a host-only network vboxnet0 (192.168.56.1) with NAT to the internet
 #   - an SSH server on 192.168.56.1 that accepts the CPI's key
 #
-# The release ships Go, fetched once by bin/fetch-blobs. The Director VM still
-# installs the libvirt headers with apt while compiling.
+# The Director VM installs the libvirt headers with apt while compiling.
 #
-# Usage:
+# Usage (store_dir must be an absolute path):
 #   bin/fetch-blobs
 #   bosh create-release --force --tarball /tmp/bosh-libvirt-cpi.tgz
 #   bosh create-env manifests/vbox-cpi.yml -o manifests/local-release.yml \
@@ -25,9 +22,9 @@
 #     --var-file libvirt_private_key=<path-to-key> \
 #     -v libvirt_host_key="ssh-ed25519 AAAA..."
 #
-# Add an ops file setting /instance_groups/name=bosh/properties/port if SSH is
-# not on port 22. If cloud_provider cannot find the session daemon, give the
-# socket: vbox:///session?socket=/run/user/<uid>/libvirt/virtvboxd-sock
+# SSH on another port: set /instance_groups/name=bosh/properties/port.
+# Session daemon not found: use
+# vbox:///session?socket=/run/user/<uid>/libvirt/virtvboxd-sock
 
 name: bosh-vbox
 
@@ -115,20 +112,11 @@ instance_groups:
           certificate: ((nats_clients_hm_tls.certificate))
           private_key: ((nats_clients_hm_tls.private_key))
     postgres: &db
-      listen_address: 0.0.0.0
       host: 127.0.0.1
       user: postgres
       password: postgres-password
       database: bosh
       adapter: postgres
-      additional_config:
-        max_connections: 32
-      pg_hba:
-      - type: host
-        database: all
-        user: all
-        address: 0.0.0.0/0
-        method: trust
     blobstore:
       address: ((internal_ip))
       port: 25250
@@ -179,8 +167,7 @@ instance_groups:
               tls:
                 cert:
                   ca: ((blobstore_server_tls.ca))
-    # The libvirt_cpi job reads these unprefixed; nested under its name they
-    # would be ignored and the Director would fall back to qemu:///system.
+    # Don't nest these under libvirt_cpi:, or the job ignores them.
     backend_uri: vbox:///session
     network: vboxnet0
     host: ((libvirt_host))

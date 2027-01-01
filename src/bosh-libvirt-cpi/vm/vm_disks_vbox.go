@@ -11,26 +11,24 @@ import (
 	bdisk "bosh-libvirt-cpi/disk"
 )
 
-// Persistent disks of a VirtualBox VM go on a SATA controller, the only one
-// VirtualBox can hot-plug. It is driven through VBoxManage because libvirt's
-// VirtualBox driver cannot.
+// Persistent disks go on SATA, the only bus VirtualBox can hot-plug. libvirt
+// can't drive it, so this uses VBoxManage.
 const (
 	vboxSATAName = "SATA"
-	// vboxSATAPorts stays small: each port is a SCSI host in the guest, and the
-	// agent picks the system disk's host wrongly once host numbers reach 10.
+	// Each port is a SCSI host in the guest, and the agent picks the wrong
+	// system disk once host numbers reach 10.
 	vboxSATAPorts = 4
-	// vboxPortEmpty and vboxPortEjected are how showvminfo reports a free port.
+	// How showvminfo reports a free port.
 	vboxPortEmpty   = "none"
 	vboxPortEjected = "emptydrive"
 )
 
-// vboxSATASerial is the disk serial the guest sees on a port. The agent finds a
-// persistent disk by it, under /dev/disk/by-id.
+// vboxSATASerial is the serial the agent finds a port's disk by.
 func vboxSATASerial(port int) string {
 	return "BOSHSATA" + strconv.Itoa(port)
 }
 
-// addVBoxDiskPorts gives a powered-off VM the ports persistent disks attach to.
+// addVBoxDiskPorts adds the SATA ports to a powered-off VM.
 func (vm VMImpl) addVBoxDiskPorts() error {
 	vmID := vm.cid.AsString()
 	commands := [][]string{{"storagectl", vmID, "--name", vboxSATAName, "--add", "sata",
@@ -48,48 +46,54 @@ func (vm VMImpl) addVBoxDiskPorts() error {
 	return nil
 }
 
-// vboxPorts returns the medium on each SATA port, indexed by port.
-func (vm VMImpl) vboxPorts() ([]string, error) {
+// vboxInfo returns what showvminfo reports about the VM.
+func (vm VMImpl) vboxInfo() (map[string]string, error) {
 	out, _, err := vm.store.runner.Execute("VBoxManage", "showvminfo", vm.cid.AsString(), "--machinereadable")
 	if err != nil {
 		return nil, bosherr.WrapErrorf(err, "Listing the VM's disks: %s", out)
 	}
 
-	media := map[string]string{}
+	info := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
 		if key, value, found := strings.Cut(strings.TrimSpace(line), "="); found {
-			media[strings.Trim(key, `"`)] = strings.Trim(value, `"`)
+			info[strings.Trim(key, `"`)] = strings.Trim(value, `"`)
 		}
 	}
+	return info, nil
+}
 
+// vboxPorts returns the medium on each SATA port, indexed by port.
+func vboxPorts(info map[string]string) []string {
 	var ports []string
 	for port := 0; port < vboxSATAPorts; port++ {
-		medium, found := media[fmt.Sprintf("%s-%d-0", vboxSATAName, port)]
+		medium, found := info[fmt.Sprintf("%s-%d-0", vboxSATAName, port)]
 		if !found {
 			break
 		}
 		ports = append(ports, medium)
 	}
-	return ports, nil
+	return ports
 }
 
-func (vm VMImpl) setVBoxPort(port int, medium string) error {
-	out, _, err := vm.store.runner.Execute("VBoxManage", "storageattach", vm.cid.AsString(),
+func (vm VMImpl) setVBoxPort(port int, medium string, flags ...string) error {
+	args := append([]string{"storageattach", vm.cid.AsString(),
 		"--storagectl", vboxSATAName, "--device", "0", "--type", "hdd",
-		"--port", strconv.Itoa(port), "--medium", medium)
+		"--port", strconv.Itoa(port), "--medium", medium}, flags...)
+	out, _, err := vm.store.runner.Execute("VBoxManage", args...)
 	if err != nil {
 		return bosherr.WrapErrorf(err, "Changing SATA port %d: %s", port, out)
 	}
 	return nil
 }
 
-// attachVBoxDisk plugs the disk into a free port, unless it is on one already,
-// and returns the hint the agent finds it by.
+// attachVBoxDisk puts the disk on a free port, if it isn't on one, and returns
+// the agent's hint for it.
 func (vm VMImpl) attachVBoxDisk(disk bdisk.Disk) (apiv1.DiskHint, error) {
-	ports, err := vm.vboxPorts()
+	info, err := vm.vboxInfo()
 	if err != nil {
 		return apiv1.DiskHint{}, err
 	}
+	ports := vboxPorts(info)
 
 	free := -1
 	for port, medium := range ports {
@@ -105,7 +109,13 @@ func (vm VMImpl) attachVBoxDisk(disk bdisk.Disk) (apiv1.DiskHint, error) {
 			"No free SATA port for another persistent disk (VM has %d; recreate it if it has none)", len(ports))
 	}
 
-	if err := vm.setVBoxPort(free, disk.ImagePath()); err != nil {
+	// A disk attached to a stopped VM has to be marked, or it can't be unplugged
+	// once the VM runs. A running VM rejects the flag and marks it itself.
+	var flags []string
+	if state := info["VMState"]; state == "poweroff" || state == "aborted" {
+		flags = []string{"--hotpluggable", "on"}
+	}
+	if err := vm.setVBoxPort(free, disk.ImagePath(), flags...); err != nil {
 		return apiv1.DiskHint{}, err
 	}
 	return vboxDiskHint(free), nil
@@ -115,18 +125,17 @@ func vboxDiskHint(port int) apiv1.DiskHint {
 	return apiv1.NewDiskHintFromMap(map[string]interface{}{"id": vboxSATASerial(port)})
 }
 
-// detachVBoxDisk unplugs the disk, if the VM still has it, and drops it from
-// VirtualBox's media registry.
+// detachVBoxDisk unplugs the disk and removes it from VirtualBox's registry.
 func (vm VMImpl) detachVBoxDisk(disk bdisk.Disk) error {
-	ports, err := vm.vboxPorts()
+	info, err := vm.vboxInfo()
 	if err != nil {
-		// A VM that is already gone has nothing left to unplug.
+		// Nothing to unplug if the VM is gone.
 		if _, lookupErr := vm.driver.LookupDomain(vm.cid.AsString()); !vm.driver.IsMissingDomainErr(lookupErr) {
 			return err
 		}
 	}
 
-	for port, medium := range ports {
+	for port, medium := range vboxPorts(info) {
 		if medium == disk.ImagePath() {
 			if err := vm.setVBoxPort(port, vboxPortEmpty); err != nil {
 				return err

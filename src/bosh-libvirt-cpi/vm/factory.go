@@ -204,8 +204,8 @@ func (f Factory) Create(
 	vm := f.newVM(cid)
 	vbox := f.domBuilder.DiskImageFormat() == "vmdk"
 
-	// The agent matches network settings to its interface by MAC address, so a
-	// VirtualBox VM's address has to be known before the settings are written.
+	// The agent matches the network to the interface by MAC, so pick one before
+	// writing the settings.
 	vboxMAC := vmProps.MAC
 	if vbox {
 		if vboxMAC == "" {
@@ -229,9 +229,8 @@ func (f Factory) Create(
 		return nil, bosherr.WrapError(err, "Creating ephemeral disk")
 	}
 
-	// From here on a failure removes the VM and then its ephemeral disk, which
-	// deleting the VM only does once the attachment is recorded. A domain that
-	// couldn't be removed may still use the disk, so it stays.
+	// On failure remove the VM, then its ephemeral disk (which may not be recorded
+	// yet). If the domain can't be removed it may still use the disk, so keep it.
 	cleanUp := func() {
 		if !f.cleanUpPartialCreate(vm) {
 			return
@@ -372,8 +371,7 @@ func (f Factory) Create(
 		return nil, bosherr.WrapError(err, "Defining domain")
 	}
 
-	// vSphere stemcells boot only with EFI, and libvirt's VirtualBox driver
-	// cannot set the firmware.
+	// vSphere stemcells need EFI, which libvirt can't set on VirtualBox.
 	if vbox {
 		if out, _, err := f.runner.Execute("VBoxManage", "modifyvm", vmID, "--firmware", "efi"); err != nil {
 			cleanUp()
@@ -401,10 +399,8 @@ func (f Factory) Create(
 	return vm, nil
 }
 
-// cloneRootDisk gives a VirtualBox VM its own copy of the stemcell disk: a
-// shared image is locked by whichever VM runs first and collects its writes.
-// The clone has to be made by VirtualBox, which rejects a plain file copy
-// because it carries the same disk UUID.
+// cloneRootDisk gives the VM its own copy of the stemcell disk. VBoxManage has
+// to make it, because a plain copy keeps the same disk UUID.
 func (f Factory) cloneRootDisk(vmID string, stemcell bstem.Stemcell) (string, error) {
 	vmDir := filepath.Join(f.opts.DirPath, vmID)
 	rootDisk := filepath.Join(vmDir, vmdkRootDiskName)
@@ -1047,7 +1043,7 @@ func (f Factory) newVM(cid apiv1.VMCID) VMImpl {
 	store := NewStore(filepath.Join(f.opts.DirPath, cid.AsString()), f.runner)
 	vm := NewVMImpl(cid, store, f.stemcellAPIVersion, f.driver, f.domBuilder, f.logger)
 	if f.domBuilder.DiskImageFormat() == "vmdk" {
-		// The settings ISO is all the agent gets, so add what it needs to start.
+		// The agent only sees the ISO, so it needs these in there.
 		vm.completeSettings = func(env []byte) []byte { return f.injectMbusCert(addBlobstoreToEnv(env)) }
 	}
 	return vm

@@ -48,8 +48,7 @@ func (vm VMImpl) IsRunning() (bool, error) {
 	return state == libvirt.DOMAIN_RUNNING, nil
 }
 
-// domainState returns the domain's state; a missing domain has none
-// (DOMAIN_NOSTATE).
+// domainState returns DOMAIN_NOSTATE for a missing domain.
 func (vm VMImpl) domainState() (libvirt.DomainState, error) {
 	dom, err := vm.driver.LookupDomain(vm.cid.AsString())
 	if err != nil {

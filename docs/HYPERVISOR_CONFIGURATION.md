@@ -197,8 +197,9 @@ Different hypervisors support different disk formats:
 |------------|---------------|--------------|
 | QEMU/KVM | qcow2 | raw, qcow, vmdk |
 | LXC | Directory | - |
+| VirtualBox | VMDK | - |
 
-Disk images are created with `qemu-img` (qcow2). If `qemu-img` is missing on
+QEMU disk images are created with `qemu-img` (qcow2). If `qemu-img` is missing on
 the libvirt host, the CPI falls back to a raw image and attaches it as raw.
 
 ### Persistent Disks

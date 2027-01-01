@@ -15,10 +15,8 @@ import (
 
 const libvirtSockPath = "/var/run/libvirt/libvirt-sock"
 
-// remoteLibvirt returns the socket of the daemon serving backendURI on a host
-// where the SSH user has uid, and the URI that reaches it through localSock.
-// VirtualBox machines belong to a user, so a vbox:///session URI means that
-// user's virtvboxd rather than the system daemon.
+// remoteLibvirt returns the remote daemon socket for backendURI and the URI that
+// reaches it through localSock. vbox:///session means the SSH user's virtvboxd.
 func remoteLibvirt(backendURI, uid, localSock string) (socket, uri string) {
 	u, err := url.Parse(backendURI)
 	if err != nil {

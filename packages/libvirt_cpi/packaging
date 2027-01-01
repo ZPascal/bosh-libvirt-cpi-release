@@ -8,9 +8,7 @@ fi
 
 source ${pkg_dir}/bosh/compile.env
 
-# CGO needs the libvirt headers and pkg-config, and the bundling below patchelf.
-# Install them unless this machine has them already, which also lets
-# `bosh create-env` compile without root.
+# Only install the build tools if missing, so create-env can compile without root.
 if ! { command -v patchelf && pkg-config --exists libvirt; } >/dev/null; then
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
@@ -48,8 +46,7 @@ copy_deps() {
   done
 }
 
-# Seed from libvirt.so.0 and its siblings, preferring the libvirt the binary was
-# built against: a machine can have a second, older one in the system paths.
+# Prefer the libvirt we built against; the system may also have an older one.
 libvirt_libdir=$(pkg-config --variable=libdir libvirt)
 for libname in libvirt.so.0 libvirt-admin.so.0 libvirt-qemu.so.0 libvirt-lxc.so.0; do
   libpath="$libvirt_libdir/$libname"

@@ -14,7 +14,7 @@ import (
 type fakeRemovableDomain struct {
 	destroyErr    error
 	active        bool
-	undefineErrs  []error // returned by successive Undefine calls, then nil
+	undefineErrs  []error // one per Undefine call
 	undefineCalls int
 }
 
@@ -30,7 +30,7 @@ func (f *fakeRemovableDomain) Undefine() error {
 }
 
 var _ = Describe("removing a domain", func() {
-	// What the VirtualBox driver returns, as seen with libvirt 12.10.0.
+	// Errors seen with libvirt 12.10.0.
 	poweredDown := libvirt.Error{Code: libvirt.ERR_OPERATION_FAILED, Message: "operation failed: machine already powered down"}
 	locked := libvirt.Error{Code: libvirt.ERR_INTERNAL_ERROR, Message: "internal error: could not delete the domain: MachineWrap: Cannot unregister the machine 'vm-1' while it is locked"}
 

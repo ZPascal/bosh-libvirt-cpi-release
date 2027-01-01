@@ -139,13 +139,18 @@ func (f Factory) newStemcell(cid apiv1.StemcellCID) StemcellImpl {
 }
 
 func (f Factory) upload(imagePath, stemcellPath string) error {
+	format := f.domBuilder.DiskImageFormat()
+	dstImage := filepath.Join(stemcellPath, "image."+format)
+
+	// Done entirely on the libvirt host, where the store is.
+	if format == "vmdk" {
+		return f.importVSphereImage(imagePath, dstImage)
+	}
+
 	err := f.fs.MkdirAll(stemcellPath, 0755)
 	if err != nil {
 		return bosherr.WrapError(err, "Creating stemcell parent")
 	}
-
-	format := f.domBuilder.DiskImageFormat()
-	dstImage := filepath.Join(stemcellPath, "image."+format)
 
 	switch format {
 	case "qcow2":
@@ -260,9 +265,6 @@ func (f Factory) upload(imagePath, stemcellPath string) error {
 		if err := f.extractRootfsTar(remoteTar, dstImage); err != nil {
 			return err
 		}
-	case "vmdk":
-		// VBoxManage creates the disk itself; there is nothing to chmod.
-		return f.importVSphereImage(imagePath, dstImage)
 	default:
 		if err := f.fs.CopyFile(imagePath, dstImage); err != nil {
 			return bosherr.WrapErrorf(err, "Uploading stemcell image")
@@ -287,8 +289,8 @@ func (f Factory) upload(imagePath, stemcellPath string) error {
 	return nil
 }
 
-// importVSphereImage converts the disk in a vSphere stemcell image, a gzipped
-// tar of an OVF and a stream-optimized VMDK, into one VirtualBox can boot.
+// importVSphereImage converts the VMDK in a vSphere stemcell image (a tar.gz)
+// into one VirtualBox can boot.
 func (f Factory) importVSphereImage(imagePath, dstImage string) error {
 	tarball := dstImage[:len(dstImage)-len(filepath.Ext(dstImage))] + ".tgz"
 	unpacked := filepath.Join(filepath.Dir(dstImage), "unpacked")

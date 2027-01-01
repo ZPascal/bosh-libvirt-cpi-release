@@ -44,7 +44,7 @@ func NewFactory(
 	}
 }
 
-// WithVMDK returns a Factory creating VMDK images, VirtualBox's own format.
+// WithVMDK returns a Factory creating VMDK images, for VirtualBox.
 func (f Factory) WithVMDK() Factory {
 	f.vmdk = true
 	return f
@@ -105,7 +105,7 @@ func (f Factory) createVMDK(disk DiskImpl, size int) error {
 	if err != nil {
 		return bosherr.WrapErrorf(err, "Creating disk image: %s", out)
 	}
-	// createmedium registers the disk; attaching it registers it again.
+	// Unregister it; attaching registers it again.
 	if out, _, err := f.runner.Execute("VBoxManage", "closemedium", "disk", disk.ImagePath()); err != nil {
 		return bosherr.WrapErrorf(err, "Releasing new disk image: %s", out)
 	}

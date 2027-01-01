@@ -10,8 +10,7 @@ fi
 tar -C "${BOSH_INSTALL_TARGET}" -xzf golang/go*.linux-amd64.tar.gz
 mkdir -p "${BOSH_INSTALL_TARGET}/bosh"
 
-# Dependents source these. GOROOT follows the packages directory of the machine
-# that sources them, not the one that compiled this package.
+# GOROOT is resolved when these are sourced: the packages directory may differ.
 goroot='$(readlink -nf "${BOSH_PACKAGES_DIR:-/var/vcap/packages}/golang-1-linux")/go'
 
 cat > "${BOSH_INSTALL_TARGET}/bosh/compile.env" <<EOF

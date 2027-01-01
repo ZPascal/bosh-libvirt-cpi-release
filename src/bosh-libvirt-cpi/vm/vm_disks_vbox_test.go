@@ -21,9 +21,10 @@ var _ = Describe("VirtualBox persistent disks", func() {
 
 	var (
 		commands  []string
-		ports     []string // media on the SATA ports, as showvminfo reports them
+		ports     []string // media on the SATA ports
 		infoErr   error
 		attachErr error
+		vmState   string
 		runner    *driverfakes.FakeRunner
 		drv       *driverfakes.FakeDriver
 		subject   vm.VM
@@ -31,7 +32,7 @@ var _ = Describe("VirtualBox persistent disks", func() {
 	)
 
 	BeforeEach(func() {
-		commands, infoErr, attachErr = nil, nil, nil
+		commands, infoErr, attachErr, vmState = nil, nil, nil, "running"
 		ports = []string{"none", "none", "none", "none"}
 		logger := boshlog.NewLogger(boshlog.LevelNone)
 		runner = &driverfakes.FakeRunner{ExecuteFunc: func(path string, args ...string) (string, int, error) {
@@ -43,7 +44,7 @@ var _ = Describe("VirtualBox persistent disks", func() {
 				return "", 0, nil
 			}
 			if path == "VBoxManage" && args[0] == "showvminfo" {
-				out := "name=\"vm-1\"\n\"SCSI Controller-0-0\"=\"/store/vms/vm-1/root.vmdk\"\n"
+				out := "name=\"vm-1\"\nVMState=\"" + vmState + "\"\n\"SCSI Controller-0-0\"=\"/store/vms/vm-1/root.vmdk\"\n"
 				for i, medium := range ports {
 					out += fmt.Sprintf("\"SATA-%d-0\"=\"%s\"\n", i, medium)
 				}
@@ -83,6 +84,18 @@ var _ = Describe("VirtualBox persistent disks", func() {
 		Expect(hintJSON(hint)).To(MatchJSON(`{"id":"BOSHSATA1"}`))
 		Expect(runner.PutContents[record]).To(ContainSubstring(image))
 	})
+
+	attachesColdTo := func(state string) {
+		It("marks the disk hot-pluggable when the VM is "+state, func() {
+			vmState = state
+			_, err := subject.AttachDisk(disk)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(commands).To(ContainElement(attach + "--port 0 --medium " + image + " --hotpluggable on"))
+		})
+	}
+	// Otherwise it can't be unplugged once the VM runs.
+	attachesColdTo("poweroff")
+	attachesColdTo("aborted")
 
 	It("does not attach a disk a second time", func() {
 		ports[2] = image

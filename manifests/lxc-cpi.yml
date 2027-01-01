@@ -4,7 +4,7 @@
 #   apt-get install -y lxc libvirt-daemon-driver-lxc libvirt-dev
 #   systemctl start libvirtd
 #
-# Usage:
+# Usage (run bin/fetch-blobs first; the release ships its Go toolchain):
 #   bosh create-env manifests/lxc-cpi.yml \
 #     -v libvirt_host=<host-ip> \
 #     -v libvirt_username=<ssh-user> \

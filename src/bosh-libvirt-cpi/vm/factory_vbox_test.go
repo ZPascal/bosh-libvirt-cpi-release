@@ -130,6 +130,16 @@ var _ = Describe("vm.Factory with VirtualBox disks", func() {
 		Expect(commands).ToNot(ContainElement("rm -rf /store/disks/disk-p"))
 	})
 
+	It("deletes a VM whose attachment record is truncated", func() {
+		listing = "disk-p-disk-attachment.json\n"
+		runner.GetFunc = func(string) ([]byte, error) { return nil, nil }
+
+		v, err := factory.Find(apiv1.NewVMCID("vm-1"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(v.Delete()).To(Succeed())
+		Expect(commands[len(commands)-1]).To(Equal("rm -rf /store/vms/vm-1"))
+	})
+
 	It("removes the ephemeral disk when create fails", func() {
 		drv.DefineDomainErr = errors.New("define failed")
 		Expect(create()).ToNot(Succeed())
