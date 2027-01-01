@@ -282,6 +282,9 @@ jobs:
         files: src/bosh-libvirt-cpi/coverage.out
         flags: integration-lxc
 
+  # VirtualBox isn't in the e2e matrix: ubuntu-latest ships a VirtualBox that
+  # libvirt can't drive. See docs/e2e-backends.md.
+
   code-quality:
     name: Code Quality
     runs-on: ubuntu-latest
